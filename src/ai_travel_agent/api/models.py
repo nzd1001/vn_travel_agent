@@ -1,0 +1,34 @@
+from typing import List, Optional
+from pydantic import BaseModel
+
+
+class Message(BaseModel):
+    role: str  # "user" | "assistant"
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages: List[Message]
+    itinerary: Optional[str] = None
+
+
+class TripInfo(BaseModel):
+    destination: str
+    days: int
+    start_date: str  # YYYY-MM-DD
+    budget: str
+    people: Optional[int] = None
+    interests: Optional[str] = None
+    accommodation: Optional[str] = None
+    special_requests: Optional[str] = None
+
+
+class ChatResponse(BaseModel):
+    message: str
+    ready_to_plan: bool = False
+    trip_info: Optional[TripInfo] = None
+
+
+class PlanRequest(BaseModel):
+    trip_id: str
+    trip_info: TripInfo
