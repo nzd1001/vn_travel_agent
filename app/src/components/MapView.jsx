@@ -6,18 +6,54 @@ const MAPBOX_TOKEN = process.env.REACT_APP_MAPBOX_TOKEN;
 const GOONG_MAP_KEY = process.env.REACT_APP_GOONG_MAP_KEY;
 const GOONG_API_KEY = process.env.REACT_APP_GOONG_API_KEY;
 
+// Only keywords that unambiguously indicate a physical place.
+// Time strings, cost ranges, and generic headings contain none of these.
+const PLACE_KEYWORDS = /\b(lake|temple|museum|market|bay|beach|park|palace|tower|square|cathedral|church|pagoda|waterfall|falls|street|district|quarter|bridge|garden|cave|mountain|island|village|resort|monastery|shrine|port|station|gate|fort|castle|valley|forest|national\s+park|botanical|hot\s+spring|night\s+market|old\s+town|old\s+quarter|hồ|chùa|đình|phố|làng|đảo|vịnh|núi|bãi|cầu|vườn|thác|hang|suối|biển|rừng|thành)\b/i;
+
+// Patterns that look like times, costs, ordinals or generic headings — reject these even if
+// they accidentally contain a place keyword (e.g. "Day 1: Market Overview" — we'd want it,
+// but the day-header filter below catches it first).
+const REJECT_PATTERNS = [
+  /\d+[:.]\d+/,                              // time: 8:00, 8.30
+  /\d+\s*(am|pm)/i,                          // time: 8am, 11 PM
+  /^(morning|afternoon|evening|night|noon|midnight)$/i, // generic time-of-day
+  /^day\s+\d+/i,                             // day headers: Day 1, Day 2
+  /[$€£¥~]/,                                 // cost ranges
+  /\d+\s*[-–]\s*\d+/,                        // numeric ranges: 8-11, 100-200
+  /^(breakfast|lunch|dinner|meal|food|drink|beverage)$/i, // meal labels
+  /^(arrival|departure|check.?in|check.?out|transfer|overview|highlights?|summary|note|tip|budget|total|itinerary|activities)$/i,
+];
+
 function extractLocationNames(markdown) {
-  const pattern = /\*\*([^*]{4,60})\*\*/g;
-  const candidates = [...markdown.matchAll(pattern)].map(m => m[1]);
-  const placeWords = /lake|temple|museum|market|bay|beach|park|palace|tower|square|cathedral|church|pagoda|falls|street|district|quarter|bridge|garden|đình|chùa|hồ|phố|làng|đảo|vịnh|núi|bãi|cầu|vườn/i;
-  const unique = [...new Set(candidates)];
-  return unique.filter(n => placeWords.test(n) || n.split(' ').length >= 2).slice(0, 12);
+  const boldPattern = /\*\*([^*]{3,70})\*\*/g;
+  const seen = new Set();
+  const results = [];
+
+  for (const match of markdown.matchAll(boldPattern)) {
+    const text = match[1].trim();
+
+    // Must contain at least one unambiguous place-type keyword
+    if (!PLACE_KEYWORDS.test(text)) continue;
+
+    // Reject anything that looks like a time, cost, or generic heading
+    if (REJECT_PATTERNS.some(re => re.test(text))) continue;
+
+    if (!seen.has(text)) {
+      seen.add(text);
+      results.push(text);
+    }
+  }
+
+  return results.slice(0, 15);
 }
 
-async function geocodeLocation(name) {
+// Append the destination city so the geocoder has context:
+// "Xuan Huong Lake" → "Xuan Huong Lake, Da Lat" → correct pin.
+async function geocodeLocation(name, destination) {
   if (!GOONG_API_KEY) return null;
+  const query = destination ? `${name}, ${destination}` : name;
   try {
-    const url = `https://rsapi.goong.io/geocode?address=${encodeURIComponent(name)}&api_key=${GOONG_API_KEY}`;
+    const url = `https://rsapi.goong.io/geocode?address=${encodeURIComponent(query)}&api_key=${GOONG_API_KEY}`;
     const res = await fetch(url);
     if (!res.ok) return null;
     const data = await res.json();
@@ -28,7 +64,7 @@ async function geocodeLocation(name) {
   }
 }
 
-export default function MapView({ itinerary }) {
+export default function MapView({ itinerary, destination }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
 
@@ -40,24 +76,48 @@ export default function MapView({ itinerary }) {
       container: containerRef.current,
       style: `https://tiles.goong.io/assets/goong_map_web.json?api_key=${GOONG_MAP_KEY}`,
       zoom: 11,
-      center: [105.8542, 21.0285],
+      center: [108.4382, 11.9465], // Da Lat as neutral Vietnam default (more central)
     });
     map.addControl(new mapboxgl.NavigationControl(), 'top-right');
     mapRef.current = map;
 
     map.on('load', async () => {
       if (!itinerary) return;
+
       const names = extractLocationNames(itinerary);
-      const results = await Promise.allSettled(names.map(name => geocodeLocation(name)));
+
+      if (names.length === 0) return;
+
+      const results = await Promise.allSettled(
+        names.map(name => geocodeLocation(name, destination))
+      );
 
       const validMarkers = results
-        .map((r, i) => ({ coords: r.status === 'fulfilled' ? r.value : null, name: names[i] }))
+        .map((r, i) => ({
+          coords: r.status === 'fulfilled' ? r.value : null,
+          name: names[i],
+        }))
         .filter(({ coords }) => coords !== null);
 
-      validMarkers.forEach(({ coords, name }) => {
-        new mapboxgl.Marker({ color: '#2E7D32' })
+      validMarkers.forEach(({ coords, name }, idx) => {
+        const el = document.createElement('div');
+        el.className = 'map-marker';
+        el.style.cssText = `
+          width: 28px; height: 28px;
+          background: var(--gold, #c9983e);
+          border: 2px solid rgba(255,255,255,0.25);
+          border-radius: 50% 50% 50% 0;
+          transform: rotate(-45deg);
+          cursor: pointer;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+        `;
+
+        new mapboxgl.Marker({ element: el, anchor: 'bottom-left' })
           .setLngLat(coords)
-          .setPopup(new mapboxgl.Popup({ offset: 25 }).setText(name))
+          .setPopup(
+            new mapboxgl.Popup({ offset: 25, closeButton: false })
+              .setHTML(`<strong style="font-size:0.85rem">${name}</strong>`)
+          )
           .addTo(map);
       });
 
@@ -66,14 +126,14 @@ export default function MapView({ itinerary }) {
           (b, { coords }) => b.extend(coords),
           new mapboxgl.LngLatBounds(validMarkers[0].coords, validMarkers[0].coords)
         );
-        map.fitBounds(bounds, { padding: 48 });
+        map.fitBounds(bounds, { padding: 52, maxZoom: 14 });
       } else if (validMarkers.length === 1) {
-        map.flyTo({ center: validMarkers[0].coords, zoom: 13 });
+        map.flyTo({ center: validMarkers[0].coords, zoom: 14 });
       }
     });
 
     return () => { map.remove(); mapRef.current = null; };
-  }, [itinerary]);
+  }, [itinerary, destination]);
 
   if (!MAPBOX_TOKEN || !GOONG_MAP_KEY) {
     return (

@@ -5,7 +5,9 @@ export default function ChatMessage({ message, isTyping = false }) {
 
   return (
     <div className={`message message--${isAssistant ? 'assistant' : 'user'}`}>
-      {isAssistant && <span className="message__avatar">🤖</span>}
+      {isAssistant && (
+        <span className="message__avatar" title="Hành Trình AI">✦</span>
+      )}
       <div className="message__bubble">
         {isTyping ? (
           <div className="typing-dots">

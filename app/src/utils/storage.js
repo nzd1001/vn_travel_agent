@@ -30,3 +30,9 @@ export function getConversation(tripId) {
     return null;
   }
 }
+
+export function deleteTrip(tripId) {
+  const trips = getTrips();
+  localStorage.setItem(TRIPS_KEY, JSON.stringify(trips.filter(t => t.id !== tripId)));
+  localStorage.removeItem(`conv_${tripId}`);
+}

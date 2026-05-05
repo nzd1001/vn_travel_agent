@@ -1,0 +1,113 @@
+research_destination_task:
+  description: >
+    Research {destination} thoroughly for a {days}-day trip starting on {start_date}.
+    Consider the travel preferences: {preferences}.
+
+    LANGUAGE RULE: If {destination} is in Vietnam, write ALL search queries in Vietnamese
+    for more accurate local results. Examples:
+      - Use "địa điểm du lịch Hội An" not "Hoi An attractions"
+      - Use "nhà hàng ngon Hà Nội" not "Hanoi restaurants"
+      - Use "khách sạn Đà Nẵng" not "Da Nang hotels"
+    For non-Vietnamese destinations, query in English.
+
+    TOOL CALL PLAN — follow in order, do not add extra calls:
+      1. One Serper search for a general overview of {destination}
+      2. One TripAdvisor Location Search with category "attractions". The city name MUST be
+         included in search_query (e.g. "dia diem du lich Hai Phong") — address alone returns
+         no results. Also pass address = city name without diacritics (e.g. "Hai Phong") as
+         a secondary filter to reduce out-of-city results. Always use language = "vn".
+      3. One TripAdvisor Location Search with category "restaurants". Same rule: city name
+         in search_query (e.g. "nha hang Hai Phong") AND address = city name without diacritics,
+         language = "vn".
+      4. One TripAdvisor Location Search with category "hotels". Same rule: city name
+         in search_query (e.g. "khach san Hai Phong") AND address = city name without diacritics,
+         language = "vn".
+      5. TripAdvisor Location Details for the top 3 results from EACH category
+         (attractions top 3, restaurants top 3, hotels top 3 — 9 calls max total).
+         Use language = "vi" for Details calls (do NOT use "vn" — it causes a 400 error).
+      6. TripAdvisor Location Reviews for the top 2 results from EACH category
+         (attractions top 2, restaurants top 2, hotels top 2 — 6 calls max total).
+         Use language = "vi" for Reviews calls (do NOT use "vn" — it causes a 400 error).
+      7. One OpenWeather call — only if the trip starts within 14 days of today ({start_date})
+
+    Do NOT run additional Serper or TripAdvisor searches beyond this plan.
+
+    Gather information about:
+    - Top attractions and must-see landmarks with TripAdvisor ratings
+    - Hidden gems and local favorites
+    - Best restaurants and local cuisine with price range
+    - Accommodation options matching the budget and style in {preferences}
+    - Local transportation options and getting around
+    - Safety tips and practical information
+    - Estimated daily budget for activities, food, and transportation
+  expected_output: >
+    A comprehensive research report about {destination} including:
+    - 10-15 recommended attractions/activities with TripAdvisor ratings where available
+    - 5-7 restaurant/dining recommendations with price range
+    - 3-5 accommodation options with nightly price ranges
+    - Practical travel tips and local insights
+    - Transportation and logistics information
+    - Weather forecast (only included if trip starts within 14 days of today; omit entirely otherwise — do NOT estimate or infer from general climate knowledge)
+    All information should be current, accurate, and relevant to the specified travel dates.
+  agent: destination_researcher
+
+plan_itinerary_task:
+  description: >
+    Using the research about {destination}, create a detailed day-by-day itinerary for {days} days
+    starting on {start_date}. Strictly respect the budget and all preferences: {preferences}.
+
+    ROUTING STRATEGY — use Goong tools to verify travel times:
+      Step A. For each location name, use Goong Forward Geocode to get its lat/lng coordinates.
+              Always append ", {destination}" to every location query to avoid wrong-city matches
+              (e.g. "Nhà Thờ Lớn, Hà Nội, Việt Nam" not "Nhà Thờ Lớn").
+              LOCATION VALIDATION: After every geocode call, check the "Province:" line in the
+              result. If the Province does not match the destination city (e.g. the geocode for
+              a "Hai Phong" trip returns Province = "Ninh Binh"), that location is INVALID --
+              discard it immediately and substitute with a well-known landmark from the
+              researcher's report that is confirmed to be in {destination}. Never include a
+              location in the itinerary whose geocode shows a different province or city.
+      Step B. For each day with 2 or more stops, call Goong Distance Matrix once with all
+              that day's stops to check travel times between them.
+      Step C. For any day with 3 or more stops, call Goong Trip Optimization once instead of
+              Distance Matrix to find the most efficient visit order.
+      Limit: maximum 1 Distance Matrix OR Trip Optimization call per day (not both);
+              geocoding calls (Step A) are separate and not counted toward this limit.
+      Always include the estimated travel time between stops in the itinerary
+      (e.g., "Travel: ~15 min by taxi").
+
+    WEATHER:
+      - If the trip starts within 14 days of today ({start_date}) AND the researcher's output
+        has no day-by-day forecast: call OpenWeather once for the entire trip.
+      - If the trip is more than 14 days away: do NOT call OpenWeather. You may include a
+        brief general climate note for the season (e.g. "May is typically warm and humid in
+        Hanoi") based on well-known seasonal patterns — but do NOT state specific temperatures
+        or rain probabilities as if they were a real forecast.
+
+    BUDGET: Track a running cumulative cost total across all days. If the running total
+    approaches the budget stated in {preferences}, replace expensive activities with
+    free or low-cost alternatives (parks, temples, markets).
+
+    For each day provide:
+    - Morning activities with specific times (e.g., 9:00 AM - 12:00 PM)
+    - Lunch recommendation with location and estimated cost
+    - Afternoon activities with specific times
+    - Dinner recommendation with location and estimated cost
+    - Evening activity or free time suggestion
+    - Estimated travel time between each stop (from Goong)
+    - Estimated daily total cost
+  expected_output: >
+    A detailed, day-by-day itinerary formatted as a structured markdown document with:
+    - Accommodation info: price,location,advantage(why choose it). If different accommodations for different days, state it for each day
+    - Clear day headers (Day 1: [Date], Day 2: [Date], etc.)
+    - Weather note for each day (if available from research)
+    - Specific activities with times, locations, and descriptions
+    - Travel time between locations (e.g., "~10 min by taxi" sourced from Goong)
+    - Restaurant/dining suggestions for each meal with estimated cost
+    - Estimated cost per activity and per day
+    - Running cumulative cost total
+    - Practical tips for each day
+    - Final total estimated trip cost compared to stated budget
+    Formatted as markdown without code fences.
+  agent: itinerary_planner
+  context:
+    - research_destination_task

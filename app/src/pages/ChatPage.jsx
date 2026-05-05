@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getConversation } from '../utils/storage';
 import { useChat } from '../hooks/useChat';
@@ -10,18 +10,23 @@ import PlanView from '../components/PlanView';
 export default function ChatPage() {
   const { tripId } = useParams();
   const navigate = useNavigate();
-  const { addTrip } = useTrips();
-  const [activeTab, setActiveTab] = useState('chat');
+  const { addTrip, trips } = useTrips();
   const messagesEndRef = useRef(null);
 
   const saved = getConversation(tripId);
-  const initialMessages = saved?.messages?.length ? saved.messages : null;
+  const initialMessages  = saved?.messages?.length ? saved.messages : null;
+  const initialItinerary = saved?.itinerary ?? null;
+  const initialPhase     = saved?.phase ?? null;
 
   const {
     messages, phase, tripInfo, itinerary,
     isLoading, planStatus,
     sendMessage, cancelConfirm, confirmPlanning,
-  } = useChat(tripId, initialMessages);
+  } = useChat(tripId, initialMessages, initialItinerary, initialPhase);
+
+  const existingTrip = trips.find(t => t.id === tripId);
+  const destination  = tripInfo?.destination ?? existingTrip?.destination;
+  const days         = tripInfo?.days        ?? existingTrip?.days;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -31,83 +36,66 @@ export default function ChatPage() {
   useEffect(() => {
     if (phase === 'complete' && tripInfo && !savedTripRef.current) {
       savedTripRef.current = true;
-      addTrip({
-        id: tripId,
-        destination: tripInfo.destination,
-        days: tripInfo.days,
-        createdAt: new Date().toISOString(),
-      });
+      addTrip({ id: tripId, destination: tripInfo.destination, days: tripInfo.days, createdAt: new Date().toISOString() });
     }
   }, [phase, tripInfo, tripId, addTrip]);
 
-  const showTabs = phase === 'planning' || phase === 'complete';
+  /* Layout: split when planning or complete */
+  const isSplit = phase === 'planning' || phase === 'complete';
   const canChat = phase === 'collecting' || phase === 'complete';
 
   return (
     <div className="chat-page">
+      {/* ── Navigation bar ── */}
       <nav className="chat-nav">
         <button className="btn-ghost" onClick={() => navigate('/')}>← Home</button>
-        {tripInfo && <span className="trip-title">📍 {tripInfo.destination}</span>}
+        {destination && (
+          <span className="trip-title">
+            <span>📍 </span>{destination}
+            {days && <span style={{ color: 'var(--text-muted)', fontStyle: 'normal', fontSize: '0.85rem', marginLeft: 8 }}>· {days} days</span>}
+          </span>
+        )}
+        <span className="nav-spacer" />
+        {phase === 'planning' && <span className="planning-badge">Planning</span>}
       </nav>
 
-      {showTabs && (
-        <div className="tab-bar">
-          <button
-            className={`tab ${activeTab === 'chat' ? 'tab--active' : ''}`}
-            onClick={() => setActiveTab('chat')}
-          >
-            💬 Chat
-          </button>
-          <button
-            className={`tab ${activeTab === 'plan' ? 'tab--active' : ''}`}
-            onClick={() => setActiveTab('plan')}
-          >
-            📋 Itinerary Plan
-          </button>
-        </div>
-      )}
+      {/* ── Body: single column → split panel ── */}
+      <div className={`chat-body${isSplit ? ' chat-body--split' : ''}`}>
 
-      <div className="chat-body">
-        {(!showTabs || activeTab === 'chat') && (
-          <div className="chat-panel">
-            <div className="messages-list">
-              {messages.map((msg, i) => (
-                <ChatMessage key={i} message={msg} />
-              ))}
-              {isLoading && (
-                <ChatMessage message={{ role: 'assistant', content: '' }} isTyping />
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-
-            {phase === 'confirming' && (
-              <div className="confirm-bar">
-                <p>Ready to create your itinerary?</p>
-                <div className="confirm-bar__actions">
-                  <button className="btn-outline" onClick={cancelConfirm}>
-                    Change something
-                  </button>
-                  <button className="btn-primary" onClick={confirmPlanning}>
-                    ✈️ Start Planning!
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {canChat && (
-              <ChatInput onSend={sendMessage} disabled={isLoading} />
-            )}
+        {/* Chat panel — always visible */}
+        <div className="chat-panel">
+          <div className="messages-list">
+            {messages.map((msg, i) => (
+              <ChatMessage key={i} message={msg} />
+            ))}
+            {isLoading && <ChatMessage message={{ role: 'assistant', content: '' }} isTyping />}
+            <div ref={messagesEndRef} />
           </div>
-        )}
 
-        {showTabs && activeTab === 'plan' && (
-          <PlanView
-            itinerary={itinerary}
-            planStatus={phase === 'planning' ? planStatus : null}
-            tripId={tripId}
-            destination={tripInfo?.destination}
-            days={tripInfo?.days}
-          />
+          {phase === 'confirming' && (
+            <div className="confirm-bar">
+              <p>Ready to create your itinerary?</p>
+              <div className="confirm-bar__actions">
+                <button className="btn-outline" onClick={cancelConfirm}>Change something</button>
+                <button className="btn-primary" onClick={confirmPlanning}>✈️ Start Planning!</button>
+              </div>
+            </div>
+          )}
+
+          {canChat && <ChatInput onSend={sendMessage} disabled={isLoading} />}
+        </div>
+
+        {/* Plan panel — slides in when isSplit */}
+        {isSplit && (
+          <div className="plan-panel">
+            <PlanView
+              itinerary={itinerary}
+              planStatus={phase === 'planning' ? planStatus : null}
+              tripId={tripId}
+              destination={destination}
+              days={days}
+            />
+          </div>
         )}
       </div>
     </div>

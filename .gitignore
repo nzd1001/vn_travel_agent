@@ -1,0 +1,11 @@
+.env
+__pycache__/
+.DS_Store
+.venv
+__pycache__
+
+# Generated export files
+exports/
+*.ics
+.claude/
+docs/

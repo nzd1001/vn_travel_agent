@@ -8,11 +8,11 @@ const INITIAL_MSG = {
 };
 
 // phase: 'collecting' | 'confirming' | 'planning' | 'complete' | 'error'
-export function useChat(tripId, initialMessages) {
+export function useChat(tripId, initialMessages, initialItinerary, initialPhase) {
   const [messages, setMessages] = useState(initialMessages ?? [INITIAL_MSG]);
-  const [phase, setPhase] = useState(() => initialMessages ? 'complete' : 'collecting');
+  const [phase, setPhase] = useState(() => initialPhase ?? (initialMessages ? 'complete' : 'collecting'));
   const [tripInfo, setTripInfo] = useState(null);
-  const [itinerary, setItinerary] = useState(null);
+  const [itinerary, setItinerary] = useState(initialItinerary ?? null);
   const [isLoading, setIsLoading] = useState(false);
   const [planStatus, setPlanStatus] = useState('');
   const cleanupRef = useRef(null);
@@ -74,8 +74,11 @@ export function useChat(tripId, initialMessages) {
         setItinerary(event.itinerary);
         setPhase('complete');
         const doneMsg = `Your **${tripInfo.days}-day itinerary** for **${tripInfo.destination}** is ready! 🎉\n\nSwitch to the **Itinerary Plan** tab to view it. You can also ask me any questions about your trip here!`;
-        setMessages(prev => [...prev, { role: 'assistant', content: doneMsg }]);
-        saveConversation(tripId, { messages: [], itinerary: event.itinerary, phase: 'complete' });
+        setMessages(prev => {
+          const newMsgs = [...prev, { role: 'assistant', content: doneMsg }];
+          saveConversation(tripId, { messages: newMsgs, itinerary: event.itinerary, phase: 'complete' });
+          return newMsgs;
+        });
       } else if (event.type === 'error') {
         setPhase('error');
         setMessages(prev => [...prev, { role: 'assistant', content: `Planning failed: ${event.message}. Please try again.` }]);

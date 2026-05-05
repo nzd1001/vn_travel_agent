@@ -18,10 +18,13 @@ from ai_travel_agent.api.trip_store import trip_store
 
 load_dotenv()
 
+from ai_travel_agent.tracing import setup_tracing
+setup_tracing()
+
 app = FastAPI(title="AI Travel Agent API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=["http://localhost:3001"],
     allow_methods=["*"],
     allow_headers=["*"],
 )

@@ -22,7 +22,7 @@ export default function ChatInput({ onSend, disabled }) {
         value={value}
         onChange={e => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Type your message... (Enter to send)"
+        placeholder="Message Hành Trình… (Enter to send, Shift+Enter for newline)"
         disabled={disabled}
         rows={1}
       />
@@ -31,7 +31,7 @@ export default function ChatInput({ onSend, disabled }) {
         className="btn-primary chat-input__send"
         disabled={!value.trim() || disabled}
       >
-        Send
+        ↑
       </button>
     </form>
   );
