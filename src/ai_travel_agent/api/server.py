@@ -1,0 +1,148 @@
+import io
+import json
+import os
+import threading
+import time
+import zipfile
+from pathlib import Path
+from typing import Iterator
+
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+
+from ai_travel_agent.api.models import ChatRequest, ChatResponse, PlanRequest
+from ai_travel_agent.api.trip_store import trip_store
+
+load_dotenv()
+
+from ai_travel_agent.tracing import setup_tracing
+setup_tracing()
+
+app = FastAPI(title="AI Travel Agent API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3001"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"status": "ok"}
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat_endpoint(req: ChatRequest) -> ChatResponse:
+    from ai_travel_agent.api.chat_agent import chat
+    return chat(req.messages, req.itinerary)
+
+
+def _format_preferences(info) -> str:
+    parts = [f"Budget: {info.budget}"]
+    if info.people:
+        parts.append(f"Number of travelers: {info.people}")
+    if info.interests:
+        parts.append(f"Interests: {info.interests}")
+    if info.accommodation:
+        parts.append(f"Accommodation preference: {info.accommodation}")
+    if info.special_requests:
+        parts.append(f"Special requests: {info.special_requests}")
+    return "\n".join(parts)
+
+
+def _run_planning(trip_id: str, destination: str, days: int, start_date: str, preferences: str) -> None:
+    from ai_travel_agent.crew import AiTravelAgent
+    trip_store.set_running(trip_id)
+    try:
+        AiTravelAgent().crew().kickoff(inputs={
+            "destination": destination,
+            "days": str(days),
+            "start_date": start_date,
+            "preferences": preferences,
+        })
+        itinerary = Path("exports/travel_itinerary.md").read_text(encoding="utf-8")
+        calendar_events = Path("exports/calendar_events.txt").read_text(encoding="utf-8")
+        ics_files = sorted(Path("exports").glob("*.ics"), key=lambda p: p.stat().st_mtime)
+        ics_filename = ics_files[-1].name if ics_files else ""
+        trip_store.set_result(trip_id, {
+            "itinerary": itinerary,
+            "calendar_events": calendar_events,
+            "ics_filename": ics_filename,
+        })
+    except Exception as exc:
+        trip_store.set_error(trip_id, str(exc))
+
+
+@app.post("/api/plan/start")
+def start_planning(req: PlanRequest) -> dict:
+    info = req.trip_info
+    trip_store.add_job(req.trip_id, info.destination)
+    thread = threading.Thread(
+        target=_run_planning,
+        args=(req.trip_id, info.destination, info.days, info.start_date, _format_preferences(info)),
+        daemon=True,
+    )
+    thread.start()
+    return {"trip_id": req.trip_id, "status": "started"}
+
+
+@app.get("/api/plan/{trip_id}/stream")
+def stream_planning(trip_id: str):
+    def generator() -> Iterator[str]:
+        job = trip_store.get_job(trip_id)
+        if not job:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Trip not found'})}\n\n"
+            return
+        yield f"data: {json.dumps({'type': 'status', 'message': f'Planning your trip to {job.destination}...'})}\n\n"
+        while True:
+            time.sleep(3)
+            job = trip_store.get_job(trip_id)
+            if job and job.status == "complete" and job.result:
+                yield f"data: {json.dumps({'type': 'complete', **job.result})}\n\n"
+                return
+            if job and job.status == "error":
+                yield f"data: {json.dumps({'type': 'error', 'message': job.error})}\n\n"
+                return
+            yield f"data: {json.dumps({'type': 'heartbeat'})}\n\n"
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/plan/{trip_id}/download/zip")
+def download_zip(trip_id: str):
+    job = trip_store.get_job(trip_id)
+    if not job or job.status != "complete" or not job.result:
+        raise HTTPException(status_code=404, detail="Plan not ready")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for filename in ("travel_itinerary.md", "calendar_events.txt"):
+            p = Path("exports") / filename
+            if p.exists():
+                zf.write(p, filename)
+        ics_name = job.result.get("ics_filename", "")
+        if ics_name:
+            p = Path("exports") / ics_name
+            if p.exists():
+                zf.write(p, ics_name)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="travel_package.zip"'},
+    )
+
+
+def main() -> None:
+    uvicorn.run("ai_travel_agent.api.server:app", host="0.0.0.0", port=8000, reload=True)
+
+
+if __name__ == "__main__":
+    main()
