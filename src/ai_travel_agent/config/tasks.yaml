@@ -19,15 +19,24 @@ research_destination_task:
       3. One TripAdvisor Location Search with category "restaurants". Same rule: city name
          in search_query (e.g. "nha hang Hai Phong") AND address = city name without diacritics,
          language = "vn".
-      4. One TripAdvisor Location Search with category "hotels". Same rule: city name
-         in search_query (e.g. "khach san Hai Phong") AND address = city name without diacritics,
-         language = "vn".
-      5. TripAdvisor Location Details for the top 3 results from EACH category
-         (attractions top 3, restaurants top 3, hotels top 3 — 9 calls max total).
+      4. TripAdvisor Location Details for the top 3 results from EACH category
+         (attractions top 3, restaurants top 3 — 6 calls max total).
          Use language = "vi" for Details calls (do NOT use "vn" — it causes a 400 error).
-      6. TripAdvisor Location Reviews for the top 2 results from EACH category
-         (attractions top 2, restaurants top 2, hotels top 2 — 6 calls max total).
+      5. TripAdvisor Location Reviews for the top 2 results from EACH category
+         (attractions top 2, restaurants top 2 — 4 calls max total).
          Use language = "vi" for Reviews calls (do NOT use "vn" — it causes a 400 error).
+      6. HOTELS — use Booking tools only (never TripAdvisor for hotels):
+         a. Call Booking Search Locations with the city name WITHOUT diacritics
+            (e.g. "Ha Noi", "Da Nang", "Hoi An") to get dest_id and dest_type.
+         b. Call Booking Search Hotels with:
+              dest_id and dest_type from step 6a
+              checkin_date = {start_date}
+              checkout_date = {start_date} + {days} days
+              adults_number and room_number inferred from {preferences}
+              currency = "USD"
+              order_by = "bayesian_review_score"
+         c. Call Booking Hotel Details for the top 3 hotels from step 6b results
+            (use the same checkin_date and checkout_date).
       7. One OpenWeather call — only if the trip starts within 14 days of today ({start_date})
 
     Do NOT run additional Serper or TripAdvisor searches beyond this plan.
@@ -36,7 +45,7 @@ research_destination_task:
     - Top attractions and must-see landmarks with TripAdvisor ratings
     - Hidden gems and local favorites
     - Best restaurants and local cuisine with price range
-    - Accommodation options matching the budget and style in {preferences}
+    - Accommodation options from Booking.com matching the budget and style in {preferences}
     - Local transportation options and getting around
     - Safety tips and practical information
     - Estimated daily budget for activities, food, and transportation
@@ -44,7 +53,7 @@ research_destination_task:
     A comprehensive research report about {destination} including:
     - 10-15 recommended attractions/activities with TripAdvisor ratings where available
     - 5-7 restaurant/dining recommendations with price range
-    - 3-5 accommodation options with nightly price ranges
+    - 3-5 accommodation options from Booking.com with nightly price, review score, star class, distance to city center, and Booking.com URL
     - Practical travel tips and local insights
     - Transportation and logistics information
     - Weather forecast (only included if trip starts within 14 days of today; omit entirely otherwise — do NOT estimate or infer from general climate knowledge)

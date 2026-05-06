@@ -12,6 +12,11 @@ from ai_travel_agent.tools.tripadvisor_tool import (
     TripAdvisorDetailsTool,
     TripAdvisorReviewsTool,
 )
+from ai_travel_agent.tools.booking_tool import (
+    BookingSearchLocationsTool,
+    BookingSearchHotelsTool,
+    BookingHotelDetailsTool,
+)
 from ai_travel_agent.tools.goong_tool import (
     GoongDistanceMatrixTool,
     GoongGeocodeTool,
@@ -83,6 +88,9 @@ class AiTravelAgent():
         self.tripadvisor_search = TripAdvisorSearchTool()
         self.tripadvisor_details = TripAdvisorDetailsTool()
         self.tripadvisor_reviews = TripAdvisorReviewsTool()
+        self.booking_search_locations = BookingSearchLocationsTool()
+        self.booking_search_hotels = BookingSearchHotelsTool()
+        self.booking_hotel_details = BookingHotelDetailsTool()
         self.goong_distance_matrix = GoongDistanceMatrixTool()
         self.goong_geocode = GoongGeocodeTool()
         self.goong_trip_optimization = GoongTripOptimizationTool()
@@ -91,7 +99,15 @@ class AiTravelAgent():
     @agent
     def destination_researcher(self) -> Agent:
         """Agent responsible for researching travel destinations"""
-        tools = [self.weather_tool, self.tripadvisor_search, self.tripadvisor_details, self.tripadvisor_reviews]
+        tools = [
+            self.weather_tool,
+            self.tripadvisor_search,
+            self.tripadvisor_details,
+            self.tripadvisor_reviews,
+            self.booking_search_locations,
+            self.booking_search_hotels,
+            self.booking_hotel_details,
+        ]
         if self.search_tool:
             tools.append(self.search_tool)
         return Agent(
