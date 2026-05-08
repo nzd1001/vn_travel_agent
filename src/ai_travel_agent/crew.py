@@ -23,10 +23,6 @@ from ai_travel_agent.tools.goong_tool import (
     GoongTripOptimizationTool,
 )
 
-# If you want to run a snippet of code before or after the crew starts,
-# you can use the @before_kickoff and @after_kickoff decorators
-# https://docs.crewai.com/concepts/crews#example-crew-class-with-decorators
-
 @CrewBase
 class AiTravelAgent():
     """AiTravelAgent crew for generating personalized travel itineraries"""
@@ -68,11 +64,6 @@ class AiTravelAgent():
             print(f"Warning: Serper API check failed: {e}")
             return False
 
-    # Learn more about YAML configuration files here:
-    # Agents: https://docs.crewai.com/concepts/agents#yaml-configuration-recommended
-    # Tasks: https://docs.crewai.com/concepts/tasks#yaml-configuration-recommended
-    
-    # Initialize tools
     def __init__(self):
         super().__init__()
         if self._is_serper_available():
@@ -95,90 +86,147 @@ class AiTravelAgent():
         self.goong_geocode = GoongGeocodeTool()
         self.goong_trip_optimization = GoongTripOptimizationTool()
 
-    # Travel-specific agents
+    # ------------------------------------------------------------------ agents
+
     @agent
-    def destination_researcher(self) -> Agent:
-        """Agent responsible for researching travel destinations"""
+    def hotel_researcher(self) -> Agent:
+        """Agent responsible for researching hotels and accommodation"""
+        return Agent(
+            config=self.agents_config['hotel_researcher'],  # type: ignore[index]
+            tools=[
+                self.booking_search_locations,
+                self.booking_search_hotels,
+                self.booking_hotel_details,
+            ],
+            verbose=True,
+        )
+
+    @agent
+    def restaurant_researcher(self) -> Agent:
+        """Agent responsible for researching restaurants and dining"""
         tools = [
-            self.weather_tool,
             self.tripadvisor_search,
             self.tripadvisor_details,
             self.tripadvisor_reviews,
-            self.booking_search_locations,
-            self.booking_search_hotels,
-            self.booking_hotel_details,
         ]
         if self.search_tool:
             tools.append(self.search_tool)
         return Agent(
-            config=self.agents_config['destination_researcher'], # type: ignore[index]
+            config=self.agents_config['restaurant_researcher'],  # type: ignore[index]
             tools=tools,
-            verbose=True
+            verbose=True,
+        )
+
+    @agent
+    def attractions_researcher(self) -> Agent:
+        """Agent responsible for researching attractions and activities"""
+        tools = [
+            self.tripadvisor_search,
+            self.tripadvisor_details,
+            self.tripadvisor_reviews,
+            self.weather_tool,
+        ]
+        if self.search_tool:
+            tools.append(self.search_tool)
+        return Agent(
+            config=self.agents_config['attractions_researcher'],  # type: ignore[index]
+            tools=tools,
+            verbose=True,
+        )
+
+    @agent
+    def research_synthesizer(self) -> Agent:
+        """Agent that merges the three research reports into a single brief — no tools"""
+        return Agent(
+            config=self.agents_config['research_synthesizer'],  # type: ignore[index]
+            tools=[],
+            verbose=True,
+        )
+
+    @agent
+    def location_geocoder(self) -> Agent:
+        """Agent that geocodes all locations from the synthesized brief"""
+        tools = [self.goong_geocode]
+        if self.search_tool:
+            tools.append(self.search_tool)
+        return Agent(
+            config=self.agents_config['location_geocoder'],  # type: ignore[index]
+            tools=tools,
+            verbose=True,
         )
 
     @agent
     def itinerary_planner(self) -> Agent:
-        """Agent responsible for creating detailed day-by-day itineraries"""
+        """Agent responsible for creating themed, route-optimized itineraries"""
         return Agent(
             config=self.agents_config['itinerary_planner'],  # type: ignore[index]
             tools=[
                 self.weather_tool,
-                self.goong_geocode,
                 self.goong_distance_matrix,
                 self.goong_trip_optimization,
             ],
-            verbose=True
+            verbose=True,
         )
 
-    # @agent
-    # def calendar_formatter(self) -> Agent:
-    #     """Agent responsible for formatting itineraries for calendar export"""
-    #     return Agent(
-    #         config=self.agents_config['calendar_formatter'], # type: ignore[index]
-    #         tools=[self.calendar_tool],
-    #         verbose=True
-    #     )
+    # ------------------------------------------------------------------ tasks
 
-    # Travel-specific tasks
     @task
-    def research_destination_task(self) -> Task:
-        """Task for researching travel destinations"""
+    def research_hotels_task(self) -> Task:
+        """Task for researching hotels — runs in parallel with other research tasks"""
         return Task(
-            config=self.tasks_config['research_destination_task'], # type: ignore[index]
+            config=self.tasks_config['research_hotels_task'],  # type: ignore[index]
+            async_execution=True,
+        )
+
+    @task
+    def research_restaurants_task(self) -> Task:
+        """Task for researching restaurants — runs in parallel with other research tasks"""
+        return Task(
+            config=self.tasks_config['research_restaurants_task'],  # type: ignore[index]
+            async_execution=True,
+        )
+
+    @task
+    def research_attractions_task(self) -> Task:
+        """Task for researching attractions — runs in parallel with other research tasks"""
+        return Task(
+            config=self.tasks_config['research_attractions_task'],  # type: ignore[index]
+            async_execution=True,
+        )
+
+    @task
+    def synthesize_research_task(self) -> Task:
+        """Task that merges hotel/restaurant/attraction reports — waits for all three async tasks"""
+        return Task(
+            config=self.tasks_config['synthesize_research_task'],  # type: ignore[index]
+        )
+
+    @task
+    def geocode_locations_task(self) -> Task:
+        """Task that geocodes all locations from the synthesized brief"""
+        return Task(
+            config=self.tasks_config['geocode_locations_task'],  # type: ignore[index]
         )
 
     @task
     def plan_itinerary_task(self) -> Task:
-        """Task for planning the detailed itinerary"""
-        import os
+        """Task for planning the itinerary — waits for all three research tasks"""
         os.makedirs('exports', exist_ok=True)
         return Task(
-            config=self.tasks_config['plan_itinerary_task'], # type: ignore[index]
-            output_file='exports/travel_itinerary.md'
+            config=self.tasks_config['plan_itinerary_task'],  # type: ignore[index]
+            output_file='exports/travel_itinerary.md',
         )
 
-    # @task
-    # def format_calendar_task(self) -> Task:
-    #     """Task for formatting itinerary as calendar events"""
-    #     import os
-    #     os.makedirs('exports', exist_ok=True)
-    #     return Task(
-    #         config=self.tasks_config['format_calendar_task'], # type: ignore[index]
-    #         output_file='exports/calendar_events.txt'
-    #     )
+    # ------------------------------------------------------------------ crew
 
     @crew
     def crew(self) -> Crew:
         """Creates the AiTravelAgent crew"""
-        # To learn how to add knowledge sources to your crew, check out the documentation:
-        # https://docs.crewai.com/concepts/knowledge#what-is-knowledge
-
         return Crew(
-            agents=self.agents, # Automatically created by the @agent decorator
-            tasks=self.tasks, # Automatically created by the @task decorator
+            agents=self.agents,   # automatically populated by @agent decorators
+            tasks=self.tasks,     # automatically populated by @task decorators
             process=Process.sequential,
             verbose=True,
-            memory=False,  # Disable memory to avoid timeout prompts
-            embedder=None,  # Disable embedder
-            # process=Process.hierarchical, # In case you wanna use that instead https://docs.crewai.com/how-to/Hierarchical/
+            memory=False,
+            embedder=None,
         )

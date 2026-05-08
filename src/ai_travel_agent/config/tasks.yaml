@@ -1,122 +1,246 @@
-research_destination_task:
+research_hotels_task:
   description: >
-    Research {destination} thoroughly for a {days}-day trip starting on {start_date}.
-    Consider the travel preferences: {preferences}.
+    Research accommodation options in {destination} for a {days}-day trip starting
+    on {start_date}. Consider these traveler preferences: {preferences}.
 
-    LANGUAGE RULE: If {destination} is in Vietnam, write ALL search queries in Vietnamese
-    for more accurate local results. Examples:
-      - Use "địa điểm du lịch Hội An" not "Hoi An attractions"
-      - Use "nhà hàng ngon Hà Nội" not "Hanoi restaurants"
-      - Use "khách sạn Đà Nẵng" not "Da Nang hotels"
-    For non-Vietnamese destinations, query in English.
+    TOOL CALL PLAN — follow in order, no extra calls:
+      1. Call Booking Search Locations with the city name WITHOUT Vietnamese diacritics
+         (e.g. "Ha Noi", "Da Nang", "Hoi An") to get dest_id and dest_type.
+      2. Call Booking Search Hotels with:
+           dest_id and dest_type from step 1
+           checkin_date = {start_date}
+           checkout_date = {start_date} + {days} days
+           adults_number and room_number inferred from {preferences}
+           currency = "USD"
+           order_by = "bayesian_review_score"
+      3. Call Booking Hotel Details for the top 3 hotels from step 2.
 
-    TOOL CALL PLAN — follow in order, do not add extra calls:
-      1. One Serper search for a general overview of {destination}
-      2. One TripAdvisor Location Search with category "attractions". The city name MUST be
-         included in search_query (e.g. "dia diem du lich Hai Phong") — address alone returns
-         no results. Also pass address = city name without diacritics (e.g. "Hai Phong") as
-         a secondary filter to reduce out-of-city results. Always use language = "vn".
-      3. One TripAdvisor Location Search with category "restaurants". Same rule: city name
-         in search_query (e.g. "nha hang Hai Phong") AND address = city name without diacritics,
-         language = "vn".
-      4. TripAdvisor Location Details for the top 3 results from EACH category
-         (attractions top 3, restaurants top 3 — 6 calls max total).
-         Use language = "vi" for Details calls (do NOT use "vn" — it causes a 400 error).
-      5. TripAdvisor Location Reviews for the top 2 results from EACH category
-         (attractions top 2, restaurants top 2 — 4 calls max total).
-         Use language = "vi" for Reviews calls (do NOT use "vn" — it causes a 400 error).
-      6. HOTELS — use Booking tools only (never TripAdvisor for hotels):
-         a. Call Booking Search Locations with the city name WITHOUT diacritics
-            (e.g. "Ha Noi", "Da Nang", "Hoi An") to get dest_id and dest_type.
-         b. Call Booking Search Hotels with:
-              dest_id and dest_type from step 6a
-              checkin_date = {start_date}
-              checkout_date = {start_date} + {days} days
-              adults_number and room_number inferred from {preferences}
-              currency = "USD"
-              order_by = "bayesian_review_score"
-         c. Call Booking Hotel Details for the top 3 hotels from step 6b results
-            (use the same checkin_date and checkout_date).
-      7. One OpenWeather call — only if the trip starts within 14 days of today ({start_date})
-
-    Do NOT run additional Serper or TripAdvisor searches beyond this plan.
-
-    Gather information about:
-    - Top attractions and must-see landmarks with TripAdvisor ratings
-    - Hidden gems and local favorites
-    - Best restaurants and local cuisine with price range
-    - Accommodation options from Booking.com matching the budget and style in {preferences}
-    - Local transportation options and getting around
-    - Safety tips and practical information
-    - Estimated daily budget for activities, food, and transportation
+    Do NOT call TripAdvisor for hotels. Stop after step 3.
   expected_output: >
-    A comprehensive research report about {destination} including:
-    - 10-15 recommended attractions/activities with TripAdvisor ratings where available
-    - 5-7 restaurant/dining recommendations with price range
-    - 3-5 accommodation options from Booking.com with nightly price, review score, star class, distance to city center, and Booking.com URL
-    - Practical travel tips and local insights
-    - Transportation and logistics information
-    - Weather forecast (only included if trip starts within 14 days of today; omit entirely otherwise — do NOT estimate or infer from general climate knowledge)
-    All information should be current, accurate, and relevant to the specified travel dates.
-  agent: destination_researcher
+    A hotel research report for {destination} with 3-5 options, each including:
+    - Hotel name, star rating, review score
+    - Nightly price in USD
+    - Total cost for {days} nights
+    - Distance to city center
+    - Key amenities and highlights
+    - Booking.com URL
+    Recommend the best value option for the traveler's preferences and budget.
+  agent: hotel_researcher
+
+research_restaurants_task:
+  description: >
+    Research the best local eateries in {destination} for a {days}-day trip,
+    focusing on signature regional cuisine. Consider: {preferences}.
+
+    SIGNATURE-CUISINE WORKFLOW — follow in order:
+      1. Serper search: "Những món ăn nhất định phải thử khi đến {destination}"
+         (use English for non-Vietnamese destinations).
+         From the results, select the top signature dishes / street foods.
+         Target approximately 2-3 dishes per day of the trip (cap at 10 total).
+
+      2. For each selected dish, one Serper search:
+         "Những quán [dish name] ngon nhất {destination}"
+         Note the top 2-3 eateries mentioned per dish (name + any address clues).
+
+      3. TripAdvisor Location Search with category "restaurants", city name in
+         search_query (e.g. "nha hang Ha Noi"), address = city without diacritics,
+         language = "vn". Get Details for top 3 results (language = "vi").
+
+    Do NOT repeat any search query. Stop once every selected dish has at least
+    one confirmed eatery and the TripAdvisor pass is complete.
+  expected_output: >
+    A restaurant research report for {destination} containing:
+
+    ## Signature Dishes of {destination}
+    List the selected signature dishes with a one-line description of each.
+
+    ## Eateries by Dish
+    One section per dish (e.g. "### Bánh Đa Cua"), each listing:
+    - Eatery name
+    - Address or neighborhood (from Serper results)
+    - Why it is recommended (popular, long-standing, local favorite, etc.)
+    - Estimated price per person (USD)
+
+    ## Additional Restaurants (TripAdvisor)
+    Up to 3 highly-rated restaurants from TripAdvisor not already covered above:
+    - Name, cuisine type, rating, price range, neighborhood, must-try dish
+
+    Note the best meal time for each entry (breakfast / lunch / dinner / snack).
+  agent: restaurant_researcher
+
+research_attractions_task:
+  description: >
+    Research top attractions, landmarks, and local experiences in {destination}
+    for a {days}-day trip starting on {start_date}. Consider: {preferences}.
+
+    LANGUAGE RULE: If {destination} is in Vietnam, write TripAdvisor search queries
+    in Vietnamese.
+
+    TOOL CALL PLAN — follow in order, no extra calls:
+      1. One Serper search: general overview of {destination}, practical travel info
+         (transport, safety, local tips, cultural etiquette).
+      2. One TripAdvisor Location Search with category "attractions". City name MUST
+         be in search_query (e.g. "dia diem du lich Ha Noi"), address = city without
+         diacritics, language = "vn".
+      3. TripAdvisor Location Details for the top 6 results. Use language = "vi".
+      4. TripAdvisor Location Reviews for the top 3 results. Use language = "vi".
+      5. One OpenWeather call — ONLY if the trip starts within 14 days of today
+         ({start_date}). Skip entirely if farther out.
+
+    Do NOT repeat searches. Stop once you have 10-15 attraction options.
+  expected_output: >
+    An attractions research report for {destination} including:
+    - 10-15 attractions/activities with TripAdvisor ratings, entry fees, and
+      estimated visit duration
+    - Suggested groupings by theme (e.g. "Heritage sites", "Nature & beaches",
+      "Food & markets", "Hidden gems") — note which attractions are geographically
+      close to each other
+    - Practical travel info: local transport options, safety tips, cultural notes
+    - Weather forecast (only if trip is within 14 days; otherwise omit entirely)
+    All information should be current and relevant to the specified travel dates.
+  agent: attractions_researcher
+
+synthesize_research_task:
+  description: >
+    Merge the three research reports (hotels, restaurants, attractions) for
+    {destination} into a single structured brief. Make no tool calls — this is
+    pure synthesis. Preferences for context: {preferences}.
+
+    SYNTHESIS RULES:
+      - De-duplicate any locations that appear in more than one report.
+      - Flag any conflicts (e.g. price discrepancies between reports).
+      - Highlight the single best-value hotel recommendation based on {preferences}.
+      - Group restaurants by meal type (breakfast / lunch / dinner) and neighborhood.
+      - Group attractions by the theme clusters identified in the attractions report
+        (e.g. "Heritage sites", "Beach & Nature", "Food & Markets").
+      - For each attraction group, note which locations are geographically close to
+        each other based on the neighborhoods described in the research.
+      - Carry forward all weather data, practical tips, and transport info as-is.
+  expected_output: >
+    A single structured research brief for {destination} in markdown, containing:
+
+    ## Recommended Hotel
+    Name, nightly rate (USD), total for {days} nights, location, review score, URL.
+
+    ## Other Hotel Options
+    Up to 2 alternatives with the same fields.
+
+    ## Attractions by Theme
+    One section per theme group (e.g. "### Heritage Sites"), each listing:
+    - Attraction name, TripAdvisor rating, entry fee, estimated visit duration
+    - Neighborhood / area
+    - Proximity note (e.g. "5 min walk from X")
+
+    ## Restaurants by Meal Type
+    Sections: Breakfast, Lunch, Dinner. Each entry:
+    - Name, cuisine, price range per person (USD), neighborhood, must-try dish
+
+    ## Practical Info
+    Transport options, safety tips, cultural notes, weather forecast (if available).
+
+    Formatted as markdown without code fences.
+  agent: research_synthesizer
+  context:
+    - research_hotels_task
+    - research_restaurants_task
+    - research_attractions_task
+
+geocode_locations_task:
+  description: >
+    Using the synthesized research brief for {destination}, geocode every named
+    location (hotel, all attractions, all restaurants) into a validated coordinate
+    table that includes human-readable text addresses.
+
+    TOOL CALL PLAN:
+      1. Extract every location name from the synthesized brief.
+      2. For each location, call Goong Forward Geocode with:
+         "<location name>, {destination}, Việt Nam"
+      3. VALIDATION — check if {destination} appears in ANY of: Province, City,
+         District, or formatted address (ignore diacritics in comparison).
+         - Matches → VALID; record lat, lng, and the text address from the result.
+         - No match → trigger FALLBACK:
+             a. Serper search: "[location name] {destination} địa chỉ"
+             b. Extract the street address from the result.
+             c. Retry Goong with the full address string.
+             d. Apply the same validation. Still fails → mark INVALID, note substitute.
+      4. Never repeat the same Goong query string.
+  expected_output: >
+    A coordinate lookup table in markdown, one row per location:
+
+    | Location | Type | Lat | Lng | Address | Status | Note |
+    |---|---|---|---|---|---|---|
+    | Hotel name | hotel | 21.0285 | 105.8542 | 15 Trần Phú, Hội An | VALID | (recommended) |
+    | Attraction A | attraction | ... | ... | 5 Nguyễn Thái Học, Hội An | VALID | |
+    | Restaurant B | restaurant | ... | ... | — | INVALID | substitute: X |
+
+    The Address column must contain a human-readable street address — never raw
+    coordinates. Include every location from the synthesized brief.
+  agent: location_geocoder
+  context:
+    - synthesize_research_task
 
 plan_itinerary_task:
   description: >
-    Using the research about {destination}, create a detailed day-by-day itinerary for {days} days
-    starting on {start_date}. Strictly respect the budget and all preferences: {preferences}.
+    Using the synthesized research brief and the pre-validated coordinate table,
+    create a detailed {days}-day itinerary for {destination} starting on {start_date}.
+    Strictly respect the budget and all preferences: {preferences}.
 
-    ROUTING STRATEGY — use Goong tools to verify travel times:
-      Step A. For each location name, use Goong Forward Geocode to get its lat/lng coordinates.
-              Always append ", {destination}" to every location query to avoid wrong-city matches
-              (e.g. "Nhà Thờ Lớn, Hà Nội, Việt Nam" not "Nhà Thờ Lớn").
-              LOCATION VALIDATION: After every geocode call, check the "Province:" line in the
-              result. If the Province does not match the destination city (e.g. the geocode for
-              a "Hai Phong" trip returns Province = "Ninh Binh"), that location is INVALID --
-              discard it immediately and substitute with a well-known landmark from the
-              researcher's report that is confirmed to be in {destination}. Never include a
-              location in the itinerary whose geocode shows a different province or city.
-      Step B. For each day with 2 or more stops, call Goong Distance Matrix once with all
-              that day's stops to check travel times between them.
-      Step C. For any day with 3 or more stops, call Goong Trip Optimization once instead of
-              Distance Matrix to find the most efficient visit order.
-      Limit: maximum 1 Distance Matrix OR Trip Optimization call per day (not both);
-              geocoding calls (Step A) are separate and not counted toward this limit.
-      Always include the estimated travel time between stops in the itinerary
-      (e.g., "Travel: ~15 min by taxi").
+    DAY THEMING STRATEGY:
+      - Assign a meaningful theme to each day using the attraction groups from the
+        synthesized brief (e.g. "Day 1: Food & Culture Tour", "Day 2: Heritage Trail").
+      - Within each themed day, pick geographically close or thematically related
+        attractions to minimize transit time.
+
+    ROUTING STRATEGY — coordinates are pre-validated, DO NOT call Goong Geocode:
+      Step A. Read lat/lng values directly from the coordinate table.
+              Skip any row marked INVALID; use its suggested substitute instead.
+      Step B. Each day's route starts from the hotel (use hotel's lat/lng as origin).
+      Step C. Days with 2 stops: call Goong Distance Matrix once (hotel + stops).
+              Days with 3+ stops: call Goong Trip Optimization once with hotel as the
+              fixed start — use the returned visit order for the schedule.
+      Limit: 1 Distance Matrix OR 1 Trip Optimization per day (not both).
+      Always include estimated travel time between every stop (e.g. "~15 min by taxi").
 
     WEATHER:
-      - If the trip starts within 14 days of today ({start_date}) AND the researcher's output
-        has no day-by-day forecast: call OpenWeather once for the entire trip.
-      - If the trip is more than 14 days away: do NOT call OpenWeather. You may include a
-        brief general climate note for the season (e.g. "May is typically warm and humid in
-        Hanoi") based on well-known seasonal patterns — but do NOT state specific temperatures
-        or rain probabilities as if they were a real forecast.
+      - If trip starts within 14 days of today ({start_date}) AND the synthesized brief
+        contains no day-by-day forecast: call OpenWeather once for the entire trip.
+      - If trip is more than 14 days away: include only a brief seasonal climate note;
+        do NOT state specific temperatures or rain probabilities as a forecast.
 
-    BUDGET: Track a running cumulative cost total across all days. If the running total
-    approaches the budget stated in {preferences}, replace expensive activities with
-    free or low-cost alternatives (parks, temples, markets).
-
-    For each day provide:
-    - Morning activities with specific times (e.g., 9:00 AM - 12:00 PM)
-    - Lunch recommendation with location and estimated cost
-    - Afternoon activities with specific times
-    - Dinner recommendation with location and estimated cost
-    - Evening activity or free time suggestion
-    - Estimated travel time between each stop (from Goong)
-    - Estimated daily total cost
+    BUDGET & COST TRACKING:
+      - Use the recommended hotel's nightly price × {days} = accommodation total.
+      - Track entrance fees, meals, and transport per activity and per day.
+      - Show running cumulative cost total at the end of each day.
+      - Final cost summary: accommodation total + all daily totals = grand total.
+      - Compare grand total to budget in {preferences}; if over budget, substitute
+        expensive activities with free alternatives (parks, temples, markets).
   expected_output: >
-    A detailed, day-by-day itinerary formatted as a structured markdown document with:
-    - Accommodation info: price,location,advantage(why choose it). If different accommodations for different days, state it for each day
-    - Clear day headers (Day 1: [Date], Day 2: [Date], etc.)
-    - Weather note for each day (if available from research)
-    - Specific activities with times, locations, and descriptions
-    - Travel time between locations (e.g., "~10 min by taxi" sourced from Goong)
-    - Restaurant/dining suggestions for each meal with estimated cost
-    - Estimated cost per activity and per day
-    - Running cumulative cost total
-    - Practical tips for each day
-    - Final total estimated trip cost compared to stated budget
+    A detailed, day-by-day itinerary formatted as a structured markdown document:
+
+    ## Accommodation
+    - Recommended hotel: name, nightly price, total for {days} nights, location, why chosen
+
+    ## Day-by-Day Plan
+    For each day (Day 1: [Date] — [Theme], Day 2: [Date] — [Theme], etc.):
+    - Day theme and rationale
+    - Weather note (if available)
+    - Morning activities (9:00 AM – 12:00 PM) with times, text addresses, entry fees
+    - Travel: "~X min by taxi" between each stop (sourced from Goong)
+    - Lunch recommendation: restaurant name, cuisine, estimated cost per person
+    - Afternoon activities (1:00 PM – 5:00 PM) with times, text addresses, entry fees
+    - Dinner recommendation: restaurant name, cuisine, estimated cost per person
+    - Evening suggestion or free time
+    - Daily subtotal: activities + meals + transport
+    - Running cumulative total
+
+    ## Cost Summary
+    - Accommodation: X nights × $Y/night = $Z
+    - Day-by-day totals
+    - Grand total vs. stated budget
+    - Notes on any budget substitutions made
+
     Formatted as markdown without code fences.
   agent: itinerary_planner
   context:
-    - research_destination_task
+    - synthesize_research_task
+    - geocode_locations_task

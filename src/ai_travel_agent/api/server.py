@@ -18,8 +18,8 @@ from ai_travel_agent.api.trip_store import trip_store
 
 load_dotenv()
 
-from ai_travel_agent.tracing import setup_tracing
-setup_tracing()
+#from ai_travel_agent.tracing import setup_tracing
+#setup_tracing()
 
 app = FastAPI(title="AI Travel Agent API")
 app.add_middleware(
