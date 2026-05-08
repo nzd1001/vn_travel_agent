@@ -1,4 +1,4 @@
-import ReactMarkdown from 'react-markdown';
+import ItineraryView from './ItineraryView';
 import MapView from './MapView';
 import { getDownloadUrl } from '../utils/api';
 
@@ -40,9 +40,7 @@ export default function PlanView({ itinerary, planStatus, tripId, destination, d
         </a>
       </div>
       <div className="plan-content">
-        <div className="plan-markdown">
-          <ReactMarkdown>{itinerary}</ReactMarkdown>
-        </div>
+        <ItineraryView itinerary={itinerary} />
         <div className="plan-map-panel">
           <h3>Locations</h3>
           <MapView itinerary={itinerary} destination={destination} />
