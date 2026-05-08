@@ -1,3 +1,14 @@
+/**
+ * Parse a CrewAI markdown itinerary string into structured TripData.
+ *
+ * @param {string} markdown
+ * @returns {{ destination: string, days: Day[] } | null} null if unparseable
+ *
+ * Day: { number, date, weather, sections: Section[], totalCost, tips: Tip[] }
+ * Section: { label, activities: Activity[] }
+ * Activity: { time, name, description, address, cost, travel }
+ * Tip: { label, text }
+ */
 export function parseItinerary(markdown) {
   if (!markdown || typeof markdown !== 'string') return null;
   const destination = extractDestination(markdown);
@@ -23,7 +34,9 @@ function extractDays(md) {
     const sections = extractSections(chunk);
     const totalCost = extractDailyCost(chunk);
     const tips = extractTips(chunk);
-    days.push({ number, date, weather, sections, totalCost, tips });
+    if (sections.length > 0 || totalCost || tips.length > 0) {
+      days.push({ number, date, weather, sections, totalCost, tips });
+    }
   }
   return days;
 }
@@ -41,7 +54,11 @@ function extractSections(chunk) {
     const label = m[1].trim();
     if (/cost breakdown/i.test(label)) continue;
     const activities = parseActivities(m[2]);
-    if (activities.length > 0) sections.push({ label, activities });
+    if (activities.length > 0) {
+      const count = sections.filter(s => s.label === label).length;
+      const uniqueLabel = count > 0 ? `${label} (${count + 1})` : label;
+      sections.push({ label: uniqueLabel, activities });
+    }
   }
   return sections;
 }
