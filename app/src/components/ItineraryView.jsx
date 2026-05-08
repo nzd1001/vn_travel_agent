@@ -17,11 +17,13 @@ export default function ItineraryView({ itinerary }) {
     );
   }
 
-  const day = trip.days[activeDay];
+  const safeDay = Math.min(activeDay, trip.days.length - 1);
+  const day = trip.days[safeDay];
   const totalActivities = trip.days.reduce(
     (sum, d) => sum + d.sections.reduce((s, sec) => s + sec.activities.length, 0),
     0
   );
+  const tripTotal = estimateTotal(trip.days);
 
   return (
     <div className="itin-view">
@@ -35,10 +37,10 @@ export default function ItineraryView({ itinerary }) {
           <span className="chip-icon">✦</span>
           {totalActivities} Activities
         </span>
-        {estimateTotal(trip.days) && (
+        {tripTotal && (
           <span className="itin-stat-chip">
             <span className="chip-icon">💰</span>
-            ~{estimateTotal(trip.days)} Total
+            ~{tripTotal} Total
           </span>
         )}
       </div>
@@ -95,7 +97,7 @@ export default function ItineraryView({ itinerary }) {
         )}
 
         {/* Tips — only on last day's tab */}
-        {activeDay === trip.days.length - 1 && day.tips.length > 0 && (
+        {safeDay === trip.days.length - 1 && day.tips.length > 0 && (
           <div className="itin-section">
             <div className="itin-section-label">Practical Tips</div>
             <div className="itin-tips">
@@ -114,7 +116,7 @@ export default function ItineraryView({ itinerary }) {
 }
 
 function ActivityCard({ activity }) {
-  const isFree = /^free$/i.test(activity.cost.trim());
+  const isFree = /^free$/i.test((activity.cost ?? '').trim());
   return (
     <div className="itin-card">
       <div className="itin-card__time">
@@ -174,7 +176,7 @@ function estimateTotal(days) {
   let hasCost = false;
   for (const d of days) {
     const m = d.totalCost.match(/\$?([\d,]+)/);
-    if (m) { total += parseInt(m[1].replace(',', ''), 10); hasCost = true; }
+    if (m) { total += parseInt(m[1].replace(/,/g, ''), 10); hasCost = true; }
   }
   return hasCost ? `$${total.toLocaleString()}` : '';
 }
