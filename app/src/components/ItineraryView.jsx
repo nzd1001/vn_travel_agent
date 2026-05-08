@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { parseItinerary } from '../utils/parseItinerary';
 import './ItineraryView.css';
 
-export default function ItineraryView({ itinerary }) {
+export default function ItineraryView({ itinerary, destination }) {
   const trip = useMemo(() => parseItinerary(itinerary), [itinerary]);
   const [activeDay, setActiveDay] = useState(0);
 
@@ -29,6 +29,12 @@ export default function ItineraryView({ itinerary }) {
     <div className="itin-view">
       {/* Stats bar */}
       <div className="itin-stats">
+        {destination && (
+          <span className="itin-stat-chip">
+            <span className="chip-icon">📍</span>
+            {destination}
+          </span>
+        )}
         <span className="itin-stat-chip">
           <span className="chip-icon">📅</span>
           {trip.days.length} {trip.days.length === 1 ? 'Day' : 'Days'}
@@ -68,7 +74,8 @@ export default function ItineraryView({ itinerary }) {
         {/* Header */}
         <div className="itin-day-header">
           <div className="itin-day-title">
-            <span>Day {day.number}</span> — {day.date}
+            <span>Day {day.number}</span> — {shortDate(day.date)}
+            {day.theme && <span className="itin-day-theme"> · {day.theme}</span>}
           </div>
           {day.weather && (
             <div className="itin-weather-note">
@@ -153,8 +160,13 @@ function ActivityCard({ activity }) {
   );
 }
 
-/** Shorten "May 20, 2026" → "May 20" */
+/** Format date for tab display. Handles "YYYY-MM-DD" and "May 20, 2026". */
 function shortDate(dateStr) {
+  const isoM = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoM) {
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return `${months[parseInt(isoM[2], 10) - 1]} ${parseInt(isoM[3], 10)}`;
+  }
   const m = dateStr.match(/^([A-Za-z]+\s+\d+)/);
   return m ? m[1] : dateStr;
 }
@@ -170,13 +182,18 @@ function formatTime(time) {
   return time;
 }
 
-/** Sum daily costs; returns empty string if no costs found */
+/** Sum daily costs across all days. Handles both "$65" and "630,000 VND (~27.5 USD)" formats. */
 function estimateTotal(days) {
   let total = 0;
   let hasCost = false;
   for (const d of days) {
-    const m = d.totalCost.match(/\$?([\d,]+)/);
-    if (m) { total += parseInt(m[1].replace(/,/g, ''), 10); hasCost = true; }
+    if (!d.totalCost) continue;
+    // Prefer USD amount in parentheses: "(~27.5 USD)"
+    const usdM = d.totalCost.match(/\(~?([\d.]+)\s*USD\)/i);
+    if (usdM) { total += parseFloat(usdM[1]); hasCost = true; continue; }
+    // Fall back to plain dollar: "$65"
+    const dolM = d.totalCost.match(/\$?([\d,]+)/);
+    if (dolM) { total += parseInt(dolM[1].replace(/,/g, ''), 10); hasCost = true; }
   }
-  return hasCost ? `$${total.toLocaleString()}` : '';
+  return hasCost ? `$${Math.round(total)}` : '';
 }

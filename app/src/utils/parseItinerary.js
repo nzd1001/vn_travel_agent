@@ -4,101 +4,129 @@
  * @param {string} markdown
  * @returns {{ destination: string, days: Day[] } | null} null if unparseable
  *
- * Day: { number, date, weather, sections: Section[], totalCost, tips: Tip[] }
- * Section: { label, activities: Activity[] }
+ * Day: { number, date, theme, weather, sections: Section[], totalCost, tips: Tip[] }
+ * Section: { label, sectionTime, activities: Activity[] }
  * Activity: { time, name, description, address, cost, travel }
  * Tip: { label, text }
  */
 export function parseItinerary(markdown) {
   if (!markdown || typeof markdown !== 'string') return null;
-  const destination = extractDestination(markdown);
   const days = extractDays(markdown);
   if (days.length === 0) return null;
-  return { destination, days };
-}
-
-function extractDestination(md) {
-  const m = md.match(/###\s+Detailed Itinerary for\s+(.+)/);
-  return m ? m[1].trim() : '';
+  return { days };
 }
 
 function extractDays(md) {
-  const chunks = md.split(/(?=\*\*Day \d+:)/);
+  // Split on "### Day N:" markers
+  const chunks = md.split(/(?=^### Day \d+:)/m);
   const days = [];
+
   for (const chunk of chunks) {
-    const dayMatch = chunk.match(/^\*\*Day (\d+):\s*([^*]+)\*\*/);
+    // Match: ### Day 1: 2026-05-15 — Food & Culture Tour
+    // OR:    ### Day 1: May 20, 2026
+    const dayMatch = chunk.match(/^### Day (\d+):\s*([^\n—–]+?)(?:\s*[—–]\s*(.+?))?$/m);
     if (!dayMatch) continue;
+
     const number = parseInt(dayMatch[1], 10);
     const date = dayMatch[2].trim();
+    const theme = dayMatch[3] ? dayMatch[3].trim() : '';
     const weather = extractWeather(chunk);
     const sections = extractSections(chunk);
     const totalCost = extractDailyCost(chunk);
-    const tips = extractTips(chunk);
-    if (sections.length > 0 || totalCost || tips.length > 0) {
-      days.push({ number, date, weather, sections, totalCost, tips });
+
+    if (sections.length > 0 || totalCost) {
+      days.push({ number, date, theme, weather, sections, totalCost, tips: [] });
     }
   }
+
   return days;
 }
 
 function extractWeather(chunk) {
-  const m = chunk.match(/\*\*Weather Note:\*\*\s*(.+?)(?=\n####|\n\n)/s);
-  return m ? m[1].replace(/\s+/g, ' ').trim() : '';
+  const m = chunk.match(/- \*\*Weather Note:\*\*\s*(.+)/);
+  return m ? m[1].trim() : '';
 }
 
 function extractSections(chunk) {
-  const sectionRe = /####\s+([^\n:]+?):\s*\n([\s\S]+?)(?=\n####|\n###|$)/g;
+  // Match "#### Section Label (optional time)\n...content..."
+  const sectionRe = /####\s+([^\n]+)\n([\s\S]+?)(?=\n####|\n###|\n## |$)/g;
   const sections = [];
   let m;
+
   while ((m = sectionRe.exec(chunk)) !== null) {
-    const label = m[1].trim();
-    if (/cost breakdown/i.test(label)) continue;
-    const activities = parseActivities(m[2]);
+    const rawLabel = m[1].trim();
+    // Skip cost/subtotal sections
+    if (/subtotal|cost summary|budget/i.test(rawLabel)) continue;
+
+    // Extract time range from parentheses: "Morning Activities (9:00 AM – 12:00 PM)"
+    const timeMatch = rawLabel.match(/\(([^)]+)\)/);
+    const sectionTime = timeMatch ? timeMatch[1].trim() : '';
+    const label = rawLabel.replace(/\s*\([^)]+\)/, '').trim();
+
+    const activities = parseActivities(m[2], sectionTime);
     if (activities.length > 0) {
       const count = sections.filter(s => s.label === label).length;
       const uniqueLabel = count > 0 ? `${label} (${count + 1})` : label;
-      sections.push({ label: uniqueLabel, activities });
+      sections.push({ label: uniqueLabel, sectionTime, activities });
     }
   }
+
   return sections;
 }
 
-function parseActivities(sectionText) {
+function parseActivities(sectionText, sectionTime) {
   const lines = sectionText.split('\n');
   const activities = [];
   let current = null;
 
   for (const raw of lines) {
     const line = raw.trimEnd();
-    // Top-level bullet (not indented): "- **TIME:** ... **Venue**"
-    // Note: the colon is INSIDE the bold markers: **TIME:**
-    const topMatch = line.match(/^- \*\*([^*]+):\*\*\s*([\s\S]*)/);
-    if (topMatch && !line.startsWith('  ') && !line.startsWith('\t')) {
+
+    // Numbered activity: "1. **Activity Name**"
+    const numberedMatch = line.match(/^\d+\.\s+\*\*(.+?)\*\*\s*$/);
+    if (numberedMatch) {
       if (current) activities.push(current);
-      const time = topMatch[1].trim();
-      const rest = topMatch[2].trim();
-      const nameMatch = rest.match(/\*\*([^*]+)\*\*\s*$/);
-      current = {
-        time,
-        name: nameMatch ? nameMatch[1].trim() : stripMarkdown(rest),
-        description: '',
-        address: '',
-        cost: '',
-        travel: '',
-      };
+      current = { time: sectionTime, name: numberedMatch[1].trim(), description: '', address: '', cost: '', travel: '' };
+      continue;
+    }
+
+    // Numbered activity with trailing text (e.g. "1. **Name** — note")
+    const numberedWithTextMatch = line.match(/^\d+\.\s+\*\*(.+?)\*\*/);
+    if (numberedWithTextMatch && !line.startsWith('   ') && !line.startsWith('  ')) {
+      if (current) activities.push(current);
+      current = { time: sectionTime, name: numberedWithTextMatch[1].trim(), description: '', address: '', cost: '', travel: '' };
+      continue;
+    }
+
+    // Restaurant bullet: "- **Restaurant:** Name"
+    const restaurantMatch = line.match(/^- \*\*Restaurant:\*\*\s*(.+)/);
+    if (restaurantMatch) {
+      if (current) activities.push(current);
+      current = { time: '', name: restaurantMatch[1].trim(), description: '', address: '', cost: '', travel: '' };
+      continue;
+    }
+
+    // Simple activity bullet: "- **Activity:** text"
+    const activityMatch = line.match(/^- \*\*Activity:\*\*\s*(.+)/);
+    if (activityMatch) {
+      if (current) activities.push(current);
+      current = { time: '', name: activityMatch[1].trim(), description: '', address: '', cost: '', travel: '' };
       continue;
     }
 
     if (!current) continue;
+
+    // Sub-properties (indented lines)
     const sub = line.replace(/^\s+/, '');
-    const descM  = sub.match(/^- (?:Description|Cuisine|Note):\s*(.+)/i);
-    const addrM  = sub.match(/^- Address:\s*(.+)/i);
-    const costM  = sub.match(/^- \*{0,2}Estimated Cost:?\*{0,2}\s*(.+)/i);
-    const travM  = sub.match(/^- \*{0,2}Travel[^:]*:\*{0,2}\s*(.+)/i);
-    if (descM)      current.description = descM[1].trim();
-    else if (addrM) current.address     = addrM[1].trim();
+    const addrM = sub.match(/^- \*\*Address:\*\*\s*(.+)/);
+    const costM = sub.match(/^- \*\*(?:Estimated Cost|Entry Fee):\*\*\s*(.+)/i);
+    const travM = sub.match(/^- \*\*Travel:\*\*\s*(.+)/);
+    const descM = sub.match(/^- \*\*(?:Cuisine|Explore|Must-Try Dish|Description|Note):\*\*\s*(.+)/i);
+
+    if (addrM)      current.address     = addrM[1].trim();
     else if (costM) current.cost        = costM[1].trim();
     else if (travM) current.travel      = travM[1].trim();
+    else if (descM) current.description = descM[1].trim();
   }
 
   if (current) activities.push(current);
@@ -106,22 +134,7 @@ function parseActivities(sectionText) {
 }
 
 function extractDailyCost(chunk) {
-  const m = chunk.match(/\*\*Total Estimated Daily Cost:\*\*\s*(\S+)/);
+  // Matches: **Total: 630,000 VND (~27.5 USD)**
+  const m = chunk.match(/\*\*Total:\s*([^*]+?)\*\*/);
   return m ? m[1].trim() : '';
-}
-
-function extractTips(chunk) {
-  const block = chunk.match(/###\s+Practical Tips:([\s\S]+?)(?=###|$)/);
-  if (!block) return [];
-  const tips = [];
-  const re = /- \*\*([^*]+):\*\*\s*(.+)/g;
-  let m;
-  while ((m = re.exec(block[1])) !== null) {
-    tips.push({ label: m[1].trim(), text: m[2].trim() });
-  }
-  return tips;
-}
-
-function stripMarkdown(str) {
-  return str.replace(/\*\*/g, '').replace(/\*/g, '').trim();
 }

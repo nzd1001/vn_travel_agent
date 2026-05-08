@@ -40,7 +40,7 @@ export default function PlanView({ itinerary, planStatus, tripId, destination, d
         </a>
       </div>
       <div className="plan-content">
-        <ItineraryView itinerary={itinerary} />
+        <ItineraryView itinerary={itinerary} destination={destination} />
         <div className="plan-map-panel">
           <h3>Locations</h3>
           <MapView itinerary={itinerary} destination={destination} />

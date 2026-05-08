@@ -97,6 +97,15 @@
 }
 .itin-day-title span { color: var(--gold); font-style: normal; }
 
+.itin-day-theme {
+  font-size: 0.9rem;
+  font-style: normal;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-weight: 400;
+  letter-spacing: 0.1px;
+}
+
 .itin-weather-note {
   display: flex;
   align-items: flex-start;
