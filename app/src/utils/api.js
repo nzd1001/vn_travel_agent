@@ -40,3 +40,14 @@ export function streamPlanning(tripId, onEvent) {
 export function getDownloadUrl(tripId) {
   return `/api/plan/${tripId}/download/zip`;
 }
+
+export async function getPlacePhoto(name) {
+  try {
+    const res = await fetch(`/api/photos?q=${encodeURIComponent(name)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.url || null;
+  } catch {
+    return null;
+  }
+}

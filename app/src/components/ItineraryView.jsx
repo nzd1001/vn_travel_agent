@@ -1,7 +1,8 @@
 // app/src/components/ItineraryView.jsx
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { parseItinerary } from '../utils/parseItinerary';
+import { getPlacePhoto } from '../utils/api';
 import './ItineraryView.css';
 
 export default function ItineraryView({ itinerary, destination }) {
@@ -123,7 +124,17 @@ export default function ItineraryView({ itinerary, destination }) {
 }
 
 function ActivityCard({ activity }) {
+  const [imgUrl, setImgUrl] = useState(undefined); // undefined = loading, null = not found
   const isFree = /^free$/i.test((activity.cost ?? '').trim());
+
+  useEffect(() => {
+    let cancelled = false;
+    getPlacePhoto(activity.name).then(url => {
+      if (!cancelled) setImgUrl(url);
+    });
+    return () => { cancelled = true; };
+  }, [activity.name]);
+
   return (
     <div className="itin-card">
       <div className="itin-card__time">
@@ -156,6 +167,16 @@ function ActivityCard({ activity }) {
           )}
         </div>
       </div>
+      {imgUrl === undefined && <div className="itin-card__img-placeholder" />}
+      {imgUrl && (
+        <img
+          className="itin-card__img"
+          src={imgUrl}
+          alt={activity.name}
+          onLoad={e => e.currentTarget.classList.add('itin-card__img--loaded')}
+          onError={e => { e.currentTarget.style.display = 'none'; }}
+        />
+      )}
     </div>
   );
 }

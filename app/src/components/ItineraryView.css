@@ -261,5 +261,33 @@
   min-width: 110px;
 }
 
+/* ── Activity card image ── */
+.itin-card__img {
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  align-self: center;
+}
+.itin-card__img--loaded { opacity: 1; }
+
+.itin-card__img-placeholder {
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  animation: img-pulse 1.6s ease-in-out infinite;
+  align-self: center;
+}
+@keyframes img-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
+}
+
 /* ── Fallback (raw markdown) ── */
 .itin-fallback { padding: 32px 36px; }

@@ -140,6 +140,44 @@ def download_zip(trip_id: str):
     )
 
 
+_photo_cache: dict[str, str | None] = {}
+
+
+@app.get("/api/photos")
+def get_place_photo(q: str) -> dict:
+    """Return a photo URL for a place name via TripAdvisor (search → photos). Cached in-process."""
+    if q in _photo_cache:
+        return {"url": _photo_cache[q]}
+    try:
+        from ai_travel_agent.tools.tripadvisor_tool import TripAdvisorApiClient
+        client = TripAdvisorApiClient()
+        search = client.get_json("location/search", {"searchQuery": q, "language": "en"})
+        results = search.get("data", [])
+        if not results:
+            _photo_cache[q] = None
+            return {"url": None}
+        location_id = results[0].get("location_id")
+        if not location_id:
+            _photo_cache[q] = None
+            return {"url": None}
+        photo_data = client.get_json(f"location/{location_id}/photos", {"language": "en"})
+        photos = photo_data.get("data", [])
+        if not photos:
+            _photo_cache[q] = None
+            return {"url": None}
+        images = photos[0].get("images", {})
+        url = (
+            images.get("medium", {}).get("url")
+            or images.get("large", {}).get("url")
+            or images.get("small", {}).get("url")
+        )
+        _photo_cache[q] = url or None
+        return {"url": url or None}
+    except Exception:
+        _photo_cache[q] = None
+        return {"url": None}
+
+
 def main() -> None:
     uvicorn.run("ai_travel_agent.api.server:app", host="0.0.0.0", port=8000, reload=True)
 
