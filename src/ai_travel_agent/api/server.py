@@ -3,6 +3,7 @@ import json
 import os
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Iterator
@@ -189,7 +190,7 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
         "current_section": section,
     }
 
-    modify_id = f"{trip_id}_mod_{int(time.time())}"
+    modify_id = f"{trip_id}_mod_{uuid.uuid4().hex[:8]}"
     trip_store.add_modification(modify_id, trip_id)
 
     thread = threading.Thread(
@@ -207,6 +208,9 @@ def stream_modification(trip_id: str, modify_id: str):
         mod = trip_store.get_modification(modify_id)
         if not mod:
             yield f"data: {json.dumps({'type': 'error', 'message': 'Modification not found'})}\n\n"
+            return
+        if mod.trip_id != trip_id:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Modification does not belong to this trip'})}\n\n"
             return
         yield f"data: {json.dumps({'type': 'status', 'message': 'Updating your itinerary...'})}\n\n"
         while True:

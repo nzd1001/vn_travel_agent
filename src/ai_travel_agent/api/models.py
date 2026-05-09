@@ -1,5 +1,5 @@
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class Message(BaseModel):
@@ -26,7 +26,14 @@ class TripInfo(BaseModel):
 class ModificationRequest(BaseModel):
     what: str  # "hotel" | "restaurant" | "activity" | "schedule" | "general"
     details: str
-    day: Optional[int] = None
+    day: Optional[int] = None  # must be >= 1 if set
+
+    @field_validator("day")
+    @classmethod
+    def day_must_be_positive(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and v < 1:
+            raise ValueError("day must be >= 1")
+        return v
 
 
 class ChatResponse(BaseModel):
