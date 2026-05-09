@@ -237,7 +237,7 @@ class AiTravelAgent():
         Uses existing agents only — no new agent definitions required.
         Only the agents relevant to the change type are included.
         """
-        what = modification.get("what", "general")
+        what = (modification or {}).get("what", "general").lower()
         details = modification.get("details", "")
         day = modification.get("day", "")
         trip_context = modification.get("trip_context", "")

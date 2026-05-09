@@ -1,4 +1,3 @@
-from unittest.mock import patch, MagicMock
 from crewai import Crew
 
 
@@ -40,3 +39,12 @@ def test_schedule_modification_uses_only_planner():
 def test_general_modification_uses_only_planner():
     crew = _make_crew("general")
     assert len(crew.tasks) == 1
+    agent_roles = [t.agent.role for t in crew.tasks]
+    assert any("planner" in r.lower() or "itinerary" in r.lower() for r in agent_roles)
+
+
+def test_unknown_what_falls_through_to_planner_only():
+    crew = _make_crew("transport")
+    assert len(crew.tasks) == 1
+    agent_roles = [t.agent.role for t in crew.tasks]
+    assert any("planner" in r.lower() or "itinerary" in r.lower() for r in agent_roles)
