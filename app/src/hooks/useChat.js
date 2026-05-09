@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { sendChatMessage, startPlanning, streamPlanning, startModification, streamModification } from '../utils/api';
 import { saveConversation } from '../utils/storage';
 
@@ -19,12 +19,18 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
   const cleanupRef = useRef(null);
   const modifyCleanupRef = useRef(null);
 
+  useEffect(() => () => {
+    cleanupRef.current?.();
+    modifyCleanupRef.current?.();
+  }, []);
+
   const _tripContext = useCallback(() => {
     if (!tripInfo) return null;
     return `${tripInfo.destination}, ${tripInfo.days} days, budget ${tripInfo.budget}`;
   }, [tripInfo]);
 
   const sendMessage = useCallback(async (content) => {
+    if (isModifying) return;
     const newMessages = [...messages, { role: 'user', content }];
     setMessages(newMessages);
     setIsLoading(true);
@@ -45,7 +51,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
         return;
       }
 
-      if (response.modification_requested && response.modification_request) {
+      if (response.modification_requested && response.modification_request && itinerary) {
         setIsLoading(false);
         setIsModifying(true);
         setModifyStatus('Researching alternatives...');
@@ -63,17 +69,16 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
             if (event.type === 'status') {
               setModifyStatus(event.message);
             } else if (event.type === 'complete') {
-              setItinerary(event.itinerary);
+              const updatedItinerary = event.itinerary;
+              if (updatedItinerary) setItinerary(updatedItinerary);
               setIsModifying(false);
               setModifyStatus('');
               const doneMsg = `Done! Your **${response.modification_request.what}** has been updated`
                 + (response.modification_request.day ? ` on Day ${response.modification_request.day}` : '')
                 + `. Check the plan panel to see the changes. 🎉`;
-              setMessages(prev => {
-                const next = [...prev, { role: 'assistant', content: doneMsg }];
-                saveConversation(tripId, { messages: next, itinerary: event.itinerary, phase: 'complete' });
-                return next;
-              });
+              const doneMessage = { role: 'assistant', content: doneMsg };
+              setMessages(prev => [...prev, doneMessage]);
+              saveConversation(tripId, { messages: [...allMessages, doneMessage], itinerary: updatedItinerary ?? itinerary, phase: 'complete' });
             } else if (event.type === 'error') {
               setIsModifying(false);
               setModifyStatus('');
@@ -102,7 +107,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
     } finally {
       setIsLoading(false);
     }
-  }, [messages, phase, tripId, itinerary, _tripContext]);
+  }, [messages, phase, tripId, itinerary, isModifying, _tripContext]);
 
   const cancelConfirm = useCallback(() => {
     setPhase('collecting');
