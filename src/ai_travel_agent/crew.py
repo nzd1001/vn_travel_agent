@@ -230,3 +230,129 @@ class AiTravelAgent():
             memory=False,
             embedder=None,
         )
+
+    def modification_crew(self, modification: dict) -> Crew:
+        """Assemble a targeted mini-crew to apply a single itinerary modification.
+
+        Uses existing agents only — no new agent definitions required.
+        Only the agents relevant to the change type are included.
+        """
+        what = modification.get("what", "general")
+        details = modification.get("details", "")
+        day = modification.get("day", "")
+        trip_context = modification.get("trip_context", "")
+        current_section = modification.get("current_section", "")
+
+        day_label = f"Day {day}" if day else "the relevant section"
+
+        _modify_task_desc = f"""\
+You are given a section of a travel itinerary and a specific modification request.
+Apply ONLY the requested change and return the updated section in the same markdown format.
+
+Current itinerary section ({day_label}):
+{current_section}
+
+Trip context: {trip_context}
+Modification: {details}
+
+RULES:
+- Keep the same ## Day heading, time-slot structure, and markdown style.
+- Only change what was requested; leave other activities in the day intact.
+- Use real names, addresses, and prices from the research task output (if provided).
+- If costs change, update the daily subtotal line.
+- Return ONLY the updated section markdown — no preamble, no explanation.\
+"""
+
+        if what == "hotel":
+            research_task = Task(
+                description=f"""\
+Find hotel alternatives that match this request: {details}
+Location / trip context: {trip_context}
+
+TOOL CALL PLAN — follow in order:
+  1. Call Booking Search Locations with the city name (no Vietnamese diacritics).
+  2. Call Booking Search Hotels with the dest_id from step 1.
+     Set checkin/checkout based on: {trip_context}.
+     Filter by budget implied in: {details}.
+  3. Call Booking Hotel Details for the top 2 results.
+
+Output: for each hotel — name, address, price/night (USD), rating, key amenities.\
+""",
+                expected_output="2 hotel options with name, address, nightly price, rating, amenities",
+                agent=self.hotel_researcher(),
+            )
+            modify_task = Task(
+                description=_modify_task_desc,
+                expected_output=f"Updated {day_label} section markdown with new hotel",
+                agent=self.itinerary_planner(),
+                context=[research_task],
+            )
+            tasks = [research_task, modify_task]
+
+        elif what == "restaurant":
+            research_task = Task(
+                description=f"""\
+Find restaurant or dining alternatives that match this request: {details}
+Location / trip context: {trip_context}
+
+TOOL CALL PLAN — follow in order:
+  1. TripAdvisor Location Search — use the cuisine or dish name as search_query,
+     city from trip context as address (no diacritics), language = "en".
+  2. TripAdvisor Location Details for the top 3 results (language = "en").
+  3. TripAdvisor Reviews for the top 2 results (language = "en").
+
+Output: for each restaurant — name, address, price range per person, rating, must-try dish.\
+""",
+                expected_output="2-3 restaurant options with name, address, price, rating",
+                agent=self.restaurant_researcher(),
+            )
+            modify_task = Task(
+                description=_modify_task_desc,
+                expected_output=f"Updated {day_label} section markdown with new restaurant",
+                agent=self.itinerary_planner(),
+                context=[research_task],
+            )
+            tasks = [research_task, modify_task]
+
+        elif what == "activity":
+            research_task = Task(
+                description=f"""\
+Find activity or attraction alternatives that match this request: {details}
+Location / trip context: {trip_context}
+
+TOOL CALL PLAN — follow in order:
+  1. TripAdvisor Location Search — use the activity type as search_query,
+     city from trip context as address (no diacritics), language = "en".
+  2. TripAdvisor Location Details for the top 3 results (language = "en").
+  3. TripAdvisor Reviews for the top 2 results (language = "en").
+
+Output: for each activity — name, address, entry fee, visit duration, rating.\
+""",
+                expected_output="2-3 activity options with name, address, cost, duration, rating",
+                agent=self.attractions_researcher(),
+            )
+            modify_task = Task(
+                description=_modify_task_desc,
+                expected_output=f"Updated {day_label} section markdown with new activity",
+                agent=self.itinerary_planner(),
+                context=[research_task],
+            )
+            tasks = [research_task, modify_task]
+
+        else:
+            # "schedule" or "general" — planner only, no data lookup needed
+            modify_task = Task(
+                description=_modify_task_desc,
+                expected_output=f"Updated {day_label} section markdown",
+                agent=self.itinerary_planner(),
+            )
+            tasks = [modify_task]
+
+        return Crew(
+            agents=[t.agent for t in tasks],
+            tasks=tasks,
+            process=Process.sequential,
+            verbose=True,
+            memory=False,
+            embedder=None,
+        )
