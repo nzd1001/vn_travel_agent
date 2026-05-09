@@ -125,13 +125,14 @@ def chat(messages: List[Message], itinerary: Optional[str] = None) -> ChatRespon
             )
             return ChatResponse(message=confirm_msg, ready_to_plan=True, trip_info=trip_info)
 
-        if tool_call.function.name == "request_plan_modification":
+        elif tool_call.function.name == "request_plan_modification":
             args = json.loads(tool_call.function.arguments)
             mod = ModificationRequest(**args)
+            what_label = mod.what if mod.what != "general" else "itinerary"
             ack_msg = (
-                f"On it! I'll find the best options for your **{mod.what}**"
+                f"On it! I'll update your **{what_label}**"
                 + (f" on Day {mod.day}" if mod.day else "")
-                + f" and update your plan. Give me a moment... ✏️"
+                + f" and apply the changes. Give me a moment... ✏️"
             )
             return ChatResponse(
                 message=ack_msg,

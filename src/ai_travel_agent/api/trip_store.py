@@ -15,6 +15,7 @@ class PlanJob:
 @dataclass
 class ModificationJob:
     modify_id: str
+    trip_id: str
     status: str = "pending"  # pending → running → complete → error
     updated_itinerary: Optional[str] = field(default=None)
     error: Optional[str] = field(default=None)
@@ -61,9 +62,9 @@ class TripStore:
 
     # ── modification jobs ──────────────────────────────────────────────────
 
-    def add_modification(self, modify_id: str) -> None:
+    def add_modification(self, modify_id: str, trip_id: str) -> None:
         with self._lock:
-            self._modifications[modify_id] = ModificationJob(modify_id=modify_id)
+            self._modifications[modify_id] = ModificationJob(modify_id=modify_id, trip_id=trip_id)
 
     def set_modification_running(self, modify_id: str) -> None:
         with self._lock:

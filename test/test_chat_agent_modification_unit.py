@@ -79,3 +79,38 @@ def test_itinerary_injected_into_system_prompt():
         system_msg = call_kwargs["messages"][0]["content"]
     assert "## Current Itinerary" in system_msg
     assert "Hoan Kiem Hotel" in system_msg
+
+
+from ai_travel_agent.api.trip_store import TripStore
+
+
+def test_modification_job_lifecycle():
+    store = TripStore()
+    store.add_modification("mod1", "trip1")
+    job = store.get_modification("mod1")
+    assert job is not None
+    assert job.status == "pending"
+    assert job.trip_id == "trip1"
+
+    store.set_modification_running("mod1")
+    assert store.get_modification("mod1").status == "running"
+
+    store.set_modification_result("mod1", "## Day 1\n- Updated content\n")
+    job = store.get_modification("mod1")
+    assert job.status == "complete"
+    assert "Updated content" in job.updated_itinerary
+
+
+def test_modification_job_error_state():
+    store = TripStore()
+    store.add_modification("mod2", "trip2")
+    store.set_modification_error("mod2", "crew failed")
+    job = store.get_modification("mod2")
+    assert job.status == "error"
+    assert job.error == "crew failed"
+
+
+def test_modification_job_unknown_id_is_noop():
+    store = TripStore()
+    store.set_modification_running("nonexistent")
+    assert store.get_modification("nonexistent") is None
