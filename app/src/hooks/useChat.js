@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react';
-import { sendChatMessage, startPlanning, streamPlanning } from '../utils/api';
+import { sendChatMessage, startPlanning, streamPlanning, startModification, streamModification } from '../utils/api';
 import { saveConversation } from '../utils/storage';
 
 const INITIAL_MSG = {
@@ -7,7 +7,6 @@ const INITIAL_MSG = {
   content: "Xin chào! 👋 I'm **Hành Trình AI**, your Vietnamese travel assistant. I'm excited to help you plan an amazing trip!\n\nWhere would you like to go? 🌍",
 };
 
-// phase: 'collecting' | 'confirming' | 'planning' | 'complete' | 'error'
 export function useChat(tripId, initialMessages, initialItinerary, initialPhase) {
   const [messages, setMessages] = useState(initialMessages ?? [INITIAL_MSG]);
   const [phase, setPhase] = useState(() => initialPhase ?? (initialMessages ? 'complete' : 'collecting'));
@@ -15,7 +14,15 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
   const [itinerary, setItinerary] = useState(initialItinerary ?? null);
   const [isLoading, setIsLoading] = useState(false);
   const [planStatus, setPlanStatus] = useState('');
+  const [isModifying, setIsModifying] = useState(false);
+  const [modifyStatus, setModifyStatus] = useState('');
   const cleanupRef = useRef(null);
+  const modifyCleanupRef = useRef(null);
+
+  const _tripContext = useCallback(() => {
+    if (!tripInfo) return null;
+    return `${tripInfo.destination}, ${tripInfo.days} days, budget ${tripInfo.budget}`;
+  }, [tripInfo]);
 
   const sendMessage = useCallback(async (content) => {
     const newMessages = [...messages, { role: 'user', content }];
@@ -27,14 +34,66 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
         newMessages,
         phase === 'complete' ? itinerary : null
       );
+
       const allMessages = [...newMessages, { role: 'assistant', content: response.message }];
       setMessages(allMessages);
-      saveConversation(tripId, { messages: allMessages });
+      saveConversation(tripId, { messages: allMessages, itinerary, phase });
 
       if (response.ready_to_plan && response.trip_info) {
         setTripInfo(response.trip_info);
         setPhase('confirming');
+        return;
       }
+
+      if (response.modification_requested && response.modification_request) {
+        setIsLoading(false);
+        setIsModifying(true);
+        setModifyStatus('Researching alternatives...');
+
+        try {
+          const { modify_id } = await startModification(
+            tripId,
+            itinerary,
+            response.modification_request,
+            _tripContext(),
+          );
+
+          if (modifyCleanupRef.current) modifyCleanupRef.current();
+          modifyCleanupRef.current = streamModification(tripId, modify_id, (event) => {
+            if (event.type === 'status') {
+              setModifyStatus(event.message);
+            } else if (event.type === 'complete') {
+              setItinerary(event.itinerary);
+              setIsModifying(false);
+              setModifyStatus('');
+              const doneMsg = `Done! Your **${response.modification_request.what}** has been updated`
+                + (response.modification_request.day ? ` on Day ${response.modification_request.day}` : '')
+                + `. Check the plan panel to see the changes. 🎉`;
+              setMessages(prev => {
+                const next = [...prev, { role: 'assistant', content: doneMsg }];
+                saveConversation(tripId, { messages: next, itinerary: event.itinerary, phase: 'complete' });
+                return next;
+              });
+            } else if (event.type === 'error') {
+              setIsModifying(false);
+              setModifyStatus('');
+              setMessages(prev => [
+                ...prev,
+                { role: 'assistant', content: `Sorry, I couldn't apply that change: ${event.message}. Please try again.` },
+              ]);
+            }
+          });
+        } catch (err) {
+          setIsModifying(false);
+          setModifyStatus('');
+          setMessages(prev => [
+            ...prev,
+            { role: 'assistant', content: `Failed to start modification: ${err.message}. Please try again.` },
+          ]);
+        }
+        return;
+      }
+
     } catch (err) {
       setMessages(prev => [
         ...prev,
@@ -43,7 +102,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
     } finally {
       setIsLoading(false);
     }
-  }, [messages, phase, tripId, itinerary]);
+  }, [messages, phase, tripId, itinerary, _tripContext]);
 
   const cancelConfirm = useCallback(() => {
     setPhase('collecting');
@@ -87,14 +146,9 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
   }, [tripId, tripInfo]);
 
   return {
-    messages,
-    phase,
-    tripInfo,
-    itinerary,
-    isLoading,
-    planStatus,
-    sendMessage,
-    cancelConfirm,
-    confirmPlanning,
+    messages, phase, tripInfo, itinerary,
+    isLoading, planStatus,
+    isModifying, modifyStatus,
+    sendMessage, cancelConfirm, confirmPlanning,
   };
 }
