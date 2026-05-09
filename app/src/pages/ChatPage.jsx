@@ -21,6 +21,7 @@ export default function ChatPage() {
   const {
     messages, phase, tripInfo, itinerary,
     isLoading, planStatus,
+    isModifying, modifyStatus,
     sendMessage, cancelConfirm, confirmPlanning,
   } = useChat(tripId, initialMessages, initialItinerary, initialPhase);
 
@@ -82,7 +83,7 @@ export default function ChatPage() {
             </div>
           )}
 
-          {canChat && <ChatInput onSend={sendMessage} disabled={isLoading} />}
+          {canChat && <ChatInput onSend={sendMessage} disabled={isLoading || isModifying} />}
         </div>
 
         {/* Plan panel — slides in when isSplit */}
@@ -91,6 +92,7 @@ export default function ChatPage() {
             <PlanView
               itinerary={itinerary}
               planStatus={phase === 'planning' ? planStatus : null}
+              modifyStatus={isModifying ? modifyStatus : null}
               tripId={tripId}
               destination={destination}
               days={days}

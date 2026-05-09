@@ -8,7 +8,7 @@ const GOONG_API_KEY = process.env.REACT_APP_GOONG_API_KEY;
 
 // Only keywords that unambiguously indicate a physical place.
 // Time strings, cost ranges, and generic headings contain none of these.
-const PLACE_KEYWORDS = /\b(lake|temple|museum|market|bay|beach|park|palace|tower|square|cathedral|church|pagoda|waterfall|falls|street|district|quarter|bridge|garden|cave|mountain|island|village|resort|monastery|shrine|port|station|gate|fort|castle|valley|forest|national\s+park|botanical|hot\s+spring|night\s+market|old\s+town|old\s+quarter|hồ|chùa|đình|phố|làng|đảo|vịnh|núi|bãi|cầu|vườn|thác|hang|suối|biển|rừng|thành)\b/i;
+const PLACE_KEYWORDS = /\b(lake|temple|museum|market|bay|beach|park|palace|tower|square|cathedral|church|pagoda|waterfall|falls|street|district|quarter|bridge|garden|cave|mountain|island|village|resort|monastery|shrine|port|station|gate|fort|castle|valley|forest|national\s+park|botanical|hot\s+spring|night\s+market|old\s+town|old\s+quarter|hotel|inn|hostel|homestay|restaurant|café|cafe|bistro|eatery|grill|kitchen|house|hồ|chùa|đình|phố|làng|đảo|vịnh|núi|bãi|cầu|vườn|thác|hang|suối|biển|rừng|thành|khách\s+sạn|nhà\s+hàng|quán)\b/i;
 
 // Patterns that look like times, costs, ordinals or generic headings — reject these even if
 // they accidentally contain a place keyword (e.g. "Day 1: Market Overview" — we'd want it,
