@@ -5,7 +5,7 @@ from typing import List, Optional
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from ai_travel_agent.api.models import ChatResponse, Message, TripInfo
+from ai_travel_agent.api.models import ChatResponse, Message, ModificationRequest, TripInfo
 
 load_dotenv()
 
@@ -26,7 +26,10 @@ Be warm and concise. When you have destination, days, start_date, and budget,
 summarize what you've gathered and call `confirm_trip_ready`.
 Do NOT call the tool until you have all 4 required fields.
 
-After planning is complete (itinerary provided below), answer questions about it clearly.\
+After planning is complete, the full itinerary is provided below under "## Current Itinerary".
+Use it to answer any question the user has about their trip (timings, costs, locations, tips, etc.).
+If the user asks to change, adjust, update, swap, replace, or modify anything in the itinerary,
+call `request_plan_modification` — do NOT try to answer modification requests with text alone.\
 """
 
 _CONFIRM_TOOL = {
@@ -51,6 +54,36 @@ _CONFIRM_TOOL = {
     },
 }
 
+_MODIFICATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "request_plan_modification",
+        "description": (
+            "Call when the user asks to change, adjust, update, swap, replace, or modify "
+            "any part of the existing itinerary (hotel, restaurant, activity, schedule, etc.)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "what": {
+                    "type": "string",
+                    "enum": ["hotel", "restaurant", "activity", "schedule", "general"],
+                    "description": "Category of what to modify",
+                },
+                "details": {
+                    "type": "string",
+                    "description": "Detailed natural-language description of the requested change",
+                },
+                "day": {
+                    "type": "integer",
+                    "description": "Specific day number if the change is day-specific (optional)",
+                },
+            },
+            "required": ["what", "details"],
+        },
+    },
+}
+
 
 def chat(messages: List[Message], itinerary: Optional[str] = None) -> ChatResponse:
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -66,12 +99,16 @@ def chat(messages: List[Message], itinerary: Optional[str] = None) -> ChatRespon
     if not itinerary:
         kwargs["tools"] = [_CONFIRM_TOOL]
         kwargs["tool_choice"] = "auto"
+    else:
+        kwargs["tools"] = [_MODIFICATION_TOOL]
+        kwargs["tool_choice"] = "auto"
 
     response = client.chat.completions.create(**kwargs)
     choice = response.choices[0]
 
     if choice.finish_reason == "tool_calls" and choice.message.tool_calls:
         tool_call = choice.message.tool_calls[0]
+
         if tool_call.function.name == "confirm_trip_ready":
             args = json.loads(tool_call.function.arguments)
             trip_info = TripInfo(**args)
@@ -87,5 +124,19 @@ def chat(messages: List[Message], itinerary: Optional[str] = None) -> ChatRespon
                 + f"\nReady to create your detailed itinerary? Click **Start Planning** below!"
             )
             return ChatResponse(message=confirm_msg, ready_to_plan=True, trip_info=trip_info)
+
+        if tool_call.function.name == "request_plan_modification":
+            args = json.loads(tool_call.function.arguments)
+            mod = ModificationRequest(**args)
+            ack_msg = (
+                f"On it! I'll find the best options for your **{mod.what}**"
+                + (f" on Day {mod.day}" if mod.day else "")
+                + f" and update your plan. Give me a moment... ✏️"
+            )
+            return ChatResponse(
+                message=ack_msg,
+                modification_requested=True,
+                modification_request=mod,
+            )
 
     return ChatResponse(message=choice.message.content or "")
