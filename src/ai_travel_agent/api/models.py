@@ -23,12 +23,26 @@ class TripInfo(BaseModel):
     special_requests: Optional[str] = None
 
 
+class ModificationRequest(BaseModel):
+    what: str  # "hotel" | "restaurant" | "activity" | "schedule" | "general"
+    details: str
+    day: Optional[int] = None
+
+
 class ChatResponse(BaseModel):
     message: str
     ready_to_plan: bool = False
     trip_info: Optional[TripInfo] = None
+    modification_requested: bool = False
+    modification_request: Optional[ModificationRequest] = None
 
 
 class PlanRequest(BaseModel):
     trip_id: str
     trip_info: TripInfo
+
+
+class ModifyPlanRequest(BaseModel):
+    current_itinerary: str
+    modification: ModificationRequest
+    trip_context: Optional[str] = None
