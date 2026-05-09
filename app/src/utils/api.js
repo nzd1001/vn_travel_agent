@@ -51,3 +51,46 @@ export async function getPlacePhoto(name) {
     return null;
   }
 }
+
+/**
+ * Start a modification job for an existing plan.
+ * @param {string} tripId
+ * @param {string} currentItinerary
+ * @param {{ what: string, details: string, day?: number }} modification
+ * @param {string|null} tripContext
+ * @returns {Promise<{ modify_id: string, status: string }>}
+ */
+export async function startModification(tripId, currentItinerary, modification, tripContext = null) {
+  const res = await fetch(`/api/plan/${tripId}/modify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      current_itinerary: currentItinerary,
+      modification,
+      trip_context: tripContext,
+    }),
+  });
+  if (!res.ok) throw new Error(`Modify API error ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Subscribe to SSE modification events. Returns a cleanup function.
+ * @param {string} tripId
+ * @param {string} modifyId
+ * @param {(event: object) => void} onEvent
+ * @returns {() => void} cleanup
+ */
+export function streamModification(tripId, modifyId, onEvent) {
+  const es = new EventSource(`/api/plan/${tripId}/modify/${modifyId}/stream`);
+  es.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    onEvent(data);
+    if (data.type === 'complete' || data.type === 'error') es.close();
+  };
+  es.onerror = () => {
+    onEvent({ type: 'error', message: 'Connection lost during modification' });
+    es.close();
+  };
+  return () => es.close();
+}
