@@ -109,7 +109,7 @@ def _run_modification(
 @app.post("/api/plan/start")
 def start_planning(req: PlanRequest) -> dict:
     info = req.trip_info
-    trip_store.add_job(req.trip_id, info.destination)
+    trip_store.add_job(req.trip_id, info.destination, str(info.days), info.start_date, _format_preferences(info))
     thread = threading.Thread(
         target=_run_planning,
         args=(req.trip_id, info.destination, info.days, info.start_date, _format_preferences(info)),
@@ -188,6 +188,11 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
         "day": str(mod.day) if mod.day else "",
         "trip_context": req.trip_context or "",
         "current_section": section,
+        # Agent template variables from agents.yaml
+        "destination": job.destination,
+        "days": job.days,
+        "start_date": job.start_date,
+        "preferences": job.preferences,
     }
 
     modify_id = f"{trip_id}_mod_{uuid.uuid4().hex[:8]}"

@@ -7,6 +7,9 @@ from typing import Dict, Optional
 class PlanJob:
     trip_id: str
     destination: str
+    days: str = ""
+    start_date: str = ""
+    preferences: str = ""
     status: str = "pending"
     result: Optional[dict] = field(default=None)
     error: Optional[str] = field(default=None)
@@ -29,9 +32,9 @@ class TripStore:
 
     # ── plan jobs ──────────────────────────────────────────────────────────
 
-    def add_job(self, trip_id: str, destination: str) -> None:
+    def add_job(self, trip_id: str, destination: str, days: str = "", start_date: str = "", preferences: str = "") -> None:
         with self._lock:
-            self._jobs[trip_id] = PlanJob(trip_id=trip_id, destination=destination)
+            self._jobs[trip_id] = PlanJob(trip_id=trip_id, destination=destination, days=days, start_date=start_date, preferences=preferences)
 
     def set_running(self, trip_id: str) -> None:
         with self._lock:
