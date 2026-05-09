@@ -13,7 +13,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
-from ai_travel_agent.api.models import ChatRequest, ChatResponse, PlanRequest
+from ai_travel_agent.api.models import ChatRequest, ChatResponse, ModifyPlanRequest, PlanRequest
+from ai_travel_agent.api.itinerary_utils import extract_day_section
 from ai_travel_agent.api.trip_store import trip_store
 
 load_dotenv()
@@ -77,6 +78,33 @@ def _run_planning(trip_id: str, destination: str, days: int, start_date: str, pr
         trip_store.set_error(trip_id, str(exc))
 
 
+def _run_modification(
+    trip_id: str,
+    modify_id: str,
+    current_itinerary: str,
+    modification: dict,
+    section_start: int,
+    section_end: int,
+) -> None:
+    from ai_travel_agent.crew import AiTravelAgent
+    trip_store.set_modification_running(modify_id)
+    try:
+        result = AiTravelAgent().modification_crew(modification).kickoff(inputs=modification)
+        updated_section = str(result)
+        if modification.get("day"):
+            updated_itinerary = (
+                current_itinerary[:section_start]
+                + updated_section
+                + current_itinerary[section_end:]
+            )
+        else:
+            updated_itinerary = updated_section
+        trip_store.set_modification_result(modify_id, updated_itinerary)
+        trip_store.update_itinerary(trip_id, updated_itinerary)
+    except Exception as exc:
+        trip_store.set_modification_error(modify_id, str(exc))
+
+
 @app.post("/api/plan/start")
 def start_planning(req: PlanRequest) -> dict:
     info = req.trip_info
@@ -137,6 +165,65 @@ def download_zip(trip_id: str):
         buf,
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="travel_package.zip"'},
+    )
+
+
+@app.post("/api/plan/{trip_id}/modify")
+def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
+    job = trip_store.get_job(trip_id)
+    if not job or job.status != "complete":
+        raise HTTPException(status_code=404, detail="Plan not found or not complete")
+
+    mod = req.modification
+    if mod.day:
+        section, start, end = extract_day_section(req.current_itinerary, mod.day)
+    else:
+        section = req.current_itinerary
+        start, end = 0, len(req.current_itinerary)
+
+    modification_inputs = {
+        "what": mod.what,
+        "details": mod.details,
+        "day": str(mod.day) if mod.day else "",
+        "trip_context": req.trip_context or "",
+        "current_section": section,
+    }
+
+    modify_id = f"{trip_id}_mod_{int(time.time())}"
+    trip_store.add_modification(modify_id, trip_id)
+
+    thread = threading.Thread(
+        target=_run_modification,
+        args=(trip_id, modify_id, req.current_itinerary, modification_inputs, start, end),
+        daemon=True,
+    )
+    thread.start()
+    return {"modify_id": modify_id, "status": "started"}
+
+
+@app.get("/api/plan/{trip_id}/modify/{modify_id}/stream")
+def stream_modification(trip_id: str, modify_id: str):
+    def generator() -> Iterator[str]:
+        mod = trip_store.get_modification(modify_id)
+        if not mod:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Modification not found'})}\n\n"
+            return
+        yield f"data: {json.dumps({'type': 'status', 'message': 'Updating your itinerary...'})}\n\n"
+        while True:
+            time.sleep(3)
+            mod = trip_store.get_modification(modify_id)
+            if mod and mod.status == "complete" and mod.updated_itinerary:
+                yield f"data: {json.dumps({'type': 'complete', 'itinerary': mod.updated_itinerary})}\n\n"
+                return
+            if mod and mod.status == "error":
+                yield f"data: {json.dumps({'type': 'error', 'message': mod.error})}\n\n"
+                return
+            yield f"data: {json.dumps({'type': 'heartbeat'})}\n\n"
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
