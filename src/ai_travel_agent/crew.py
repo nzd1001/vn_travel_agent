@@ -243,24 +243,45 @@ class AiTravelAgent():
         trip_context = modification.get("trip_context", "")
         current_section = modification.get("current_section", "")
 
-        day_label = f"Day {day}" if day else "the relevant section"
+        day_label = f"Day {day}" if day else "the entire itinerary"
 
-        _modify_task_desc = f"""\
-You are given a section of a travel itinerary and a specific modification request.
-Apply ONLY the requested change and return the updated section in the same markdown format.
+        if day:
+            # Day-specific edit: only rewrite the single day section
+            _modify_task_desc = f"""\
+You are given a single day's section of a travel itinerary and a specific modification request.
+Apply ONLY the requested change to that day and return the updated day section in the same markdown format.
 
-Current itinerary section ({day_label}):
+Current {day_label} section:
 {current_section}
 
 Trip context: {trip_context}
 Modification: {details}
 
 RULES:
-- Keep the same ## Day heading, time-slot structure, and markdown style.
-- Only change what was requested; leave other activities in the day intact.
+- Keep the ## Day {day} heading, time-slot structure, and markdown style exactly as-is.
+- Only change what was requested; leave all other activities in the day intact.
 - Use real names, addresses, and prices from the research task output (if provided).
 - If costs change, update the daily subtotal line.
-- Return ONLY the updated section markdown — no preamble, no explanation.\
+- Return ONLY the updated ## Day {day} section markdown — no preamble, no explanation.\
+"""
+        else:
+            # Full-itinerary edit: rewrite the whole plan with the change applied everywhere
+            _modify_task_desc = f"""\
+You are given a complete travel itinerary and a modification request that applies across the entire trip.
+Apply the requested change throughout the plan and return the COMPLETE updated itinerary.
+
+Full itinerary:
+{current_section}
+
+Trip context: {trip_context}
+Modification: {details}
+
+RULES:
+- Preserve every ## Day heading, every time slot, and all activities that are NOT affected by the change.
+- Replace ONLY what was requested (e.g. hotel name, address, price) wherever it appears in the plan.
+- Use real names, addresses, and prices from the research task output.
+- Update accommodation totals and the grand total cost summary to reflect the new prices.
+- Return the COMPLETE itinerary markdown — every day, every section — no preamble, no explanation.\
 """
 
         if what == "hotel":
@@ -283,7 +304,7 @@ Output: for each hotel — name, address, price/night (USD), rating, key ameniti
             )
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated {day_label} section markdown with new hotel",
+                expected_output=f"Updated {day_label} markdown with new hotel, preserving all other content",
                 agent=self.itinerary_planner(),
                 context=[research_task],
             )
@@ -308,7 +329,7 @@ Output: for each restaurant — name, address, price range per person, rating, m
             )
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated {day_label} section markdown with new restaurant",
+                expected_output=f"Updated {day_label} markdown with new restaurant, preserving all other content",
                 agent=self.itinerary_planner(),
                 context=[research_task],
             )
@@ -333,7 +354,7 @@ Output: for each activity — name, address, entry fee, visit duration, rating.\
             )
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated {day_label} section markdown with new activity",
+                expected_output=f"Updated {day_label} markdown with new activity, preserving all other content",
                 agent=self.itinerary_planner(),
                 context=[research_task],
             )
@@ -343,7 +364,7 @@ Output: for each activity — name, address, entry fee, visit duration, rating.\
             # "schedule" or "general" — planner only, no data lookup needed
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated {day_label} section markdown",
+                expected_output=f"Updated {day_label} markdown",
                 agent=self.itinerary_planner(),
             )
             tasks = [modify_task]
