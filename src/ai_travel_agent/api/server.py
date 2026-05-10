@@ -15,7 +15,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from ai_travel_agent.api.models import ChatRequest, ChatResponse, ModifyPlanRequest, PlanRequest
-from ai_travel_agent.api.itinerary_utils import extract_day_section
 from ai_travel_agent.api.trip_store import trip_store
 
 load_dotenv()
@@ -79,27 +78,12 @@ def _run_planning(trip_id: str, destination: str, days: int, start_date: str, pr
         trip_store.set_error(trip_id, str(exc))
 
 
-def _run_modification(
-    trip_id: str,
-    modify_id: str,
-    current_itinerary: str,
-    modification: dict,
-    section_start: int,
-    section_end: int,
-) -> None:
+def _run_modification(trip_id: str, modify_id: str, modification: dict) -> None:
     from ai_travel_agent.crew import AiTravelAgent
     trip_store.set_modification_running(modify_id)
     try:
         result = AiTravelAgent().modification_crew(modification).kickoff(inputs=modification)
-        updated_section = str(result)
-        if modification.get("day"):
-            updated_itinerary = (
-                current_itinerary[:section_start]
-                + updated_section
-                + current_itinerary[section_end:]
-            )
-        else:
-            updated_itinerary = updated_section
+        updated_itinerary = str(result)
         trip_store.set_modification_result(modify_id, updated_itinerary)
         trip_store.update_itinerary(trip_id, updated_itinerary)
     except Exception as exc:
@@ -176,18 +160,12 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
         raise HTTPException(status_code=404, detail="Plan not found or not complete")
 
     mod = req.modification
-    if mod.day:
-        section, start, end = extract_day_section(req.current_itinerary, mod.day)
-    else:
-        section = req.current_itinerary
-        start, end = 0, len(req.current_itinerary)
-
     modification_inputs = {
         "what": mod.what,
         "details": mod.details,
         "day": str(mod.day) if mod.day else "",
         "trip_context": req.trip_context or "",
-        "current_section": section,
+        "current_itinerary": req.current_itinerary,
         # Agent template variables from agents.yaml
         "destination": job.destination,
         "days": job.days,
@@ -200,7 +178,7 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
 
     thread = threading.Thread(
         target=_run_modification,
-        args=(trip_id, modify_id, req.current_itinerary, modification_inputs, start, end),
+        args=(trip_id, modify_id, modification_inputs),
         daemon=True,
     )
     thread.start()
