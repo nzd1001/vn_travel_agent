@@ -13,7 +13,8 @@ export function parseItinerary(markdown) {
   if (!markdown || typeof markdown !== 'string') return null;
   const days = extractDays(markdown);
   if (days.length === 0) return null;
-  return { days };
+  const accommodation = extractAccommodation(markdown);
+  return { days, accommodation };
 }
 
 function extractDays(md) {
@@ -40,6 +41,30 @@ function extractDays(md) {
   }
 
   return days;
+}
+
+function extractAccommodation(md) {
+  // Matches: ## Accommodation - Recommended hotel: Name
+  const headingM = md.match(/^##\s+Accommodation\s*[-–:]\s*(?:Recommended hotel:\s*)?(.+)/im);
+  if (!headingM) return null;
+  const name = headingM[1].trim();
+  // Grab the block until the next ## heading
+  const blockStart = md.indexOf(headingM[0]);
+  const nextH2 = md.indexOf('\n## ', blockStart + 1);
+  const block = nextH2 === -1 ? md.slice(blockStart) : md.slice(blockStart, nextH2);
+
+  const priceM   = block.match(/\*\*Nightly Price:\*\*\s*(.+)/i);
+  const locationM = block.match(/\*\*(?:Location|Address):\*\*\s*(.+)/i);
+  const whyM     = block.match(/\*\*Why Chosen:\*\*\s*(.+)/i);
+  const totalM   = block.match(/\*\*Total for.+?:\*\*\s*(.+)/i);
+
+  return {
+    name,
+    price: priceM ? priceM[1].trim() : '',
+    address: locationM ? locationM[1].trim() : '',
+    description: whyM ? whyM[1].trim() : '',
+    total: totalM ? totalM[1].trim() : '',
+  };
 }
 
 function extractWeather(chunk) {
@@ -98,8 +123,8 @@ function parseActivities(sectionText, sectionTime) {
       continue;
     }
 
-    // Restaurant bullet: "- **Restaurant:** Name"
-    const restaurantMatch = line.match(/^- \*\*Restaurant:\*\*\s*(.+)/);
+    // Restaurant bullet: "- **Restaurant Name:** Name" or "- **Restaurant:** Name"
+    const restaurantMatch = line.match(/^- \*\*Restaurant(?:\s+Name)?:\*\*\s*(.+)/);
     if (restaurantMatch) {
       if (current) activities.push(current);
       current = { time: '', name: restaurantMatch[1].trim(), description: '', address: '', cost: '', travel: '' };
@@ -116,14 +141,16 @@ function parseActivities(sectionText, sectionTime) {
 
     if (!current) continue;
 
-    // Sub-properties (indented lines)
+    // Sub-properties (indented or same-level)
     const sub = line.replace(/^\s+/, '');
+    const timeM = sub.match(/^- \*\*Time:\*\*\s*(.+)/i);
     const addrM = sub.match(/^- \*\*Address:\*\*\s*(.+)/);
     const costM = sub.match(/^- \*\*(?:Estimated Cost|Entry Fee):\*\*\s*(.+)/i);
     const travM = sub.match(/^- \*\*Travel:\*\*\s*(.+)/);
     const descM = sub.match(/^- \*\*(?:Cuisine|Explore|Must-Try Dish|Description|Note):\*\*\s*(.+)/i);
 
-    if (addrM)      current.address     = addrM[1].trim();
+    if (timeM)      current.time        = timeM[1].trim();
+    else if (addrM) current.address     = addrM[1].trim();
     else if (costM) current.cost        = costM[1].trim();
     else if (travM) current.travel      = travM[1].trim();
     else if (descM) current.description = descM[1].trim();

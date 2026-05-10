@@ -8,6 +8,18 @@ import './ItineraryView.css';
 export default function ItineraryView({ itinerary, destination }) {
   const trip = useMemo(() => parseItinerary(itinerary), [itinerary]);
   const [activeDay, setActiveDay] = useState(0);
+  const [hotelImg, setHotelImg] = useState(undefined);
+
+  const accommodation = trip?.accommodation;
+  useEffect(() => {
+    if (!accommodation?.name) return;
+    let cancelled = false;
+    setHotelImg(undefined);
+    getPlacePhoto(accommodation.name).then(url => {
+      if (!cancelled) setHotelImg(url);
+    });
+    return () => { cancelled = true; };
+  }, [accommodation?.name]);
 
   // Fallback: if parse failed, render plain markdown
   if (!trip) {
@@ -51,6 +63,30 @@ export default function ItineraryView({ itinerary, destination }) {
           </span>
         )}
       </div>
+
+      {/* Accommodation card */}
+      {accommodation && (
+        <div className="itin-hotel-card">
+          {hotelImg && (
+            <img className="itin-hotel-card__img" src={hotelImg} alt={accommodation.name}
+              onError={e => { e.currentTarget.style.display = 'none'; }} />
+          )}
+          <div className="itin-hotel-card__body">
+            <div className="itin-hotel-card__label">🏨 Accommodation</div>
+            <div className="itin-hotel-card__name">{accommodation.name}</div>
+            <div className="itin-hotel-card__meta">
+              {accommodation.price && <span>💵 {accommodation.price}/night</span>}
+              {accommodation.total && <span>· {accommodation.total} total</span>}
+            </div>
+            {accommodation.address && (
+              <div className="itin-hotel-card__addr">📍 {accommodation.address}</div>
+            )}
+            {accommodation.description && (
+              <div className="itin-hotel-card__desc">{accommodation.description}</div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Day tab row */}
       <div className="itin-tab-row">
