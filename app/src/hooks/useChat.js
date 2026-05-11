@@ -7,11 +7,12 @@ const INITIAL_MSG = {
   content: "Xin chào! 👋 I'm **Hành Trình AI**, your Vietnamese travel assistant. I'm excited to help you plan an amazing trip!\n\nWhere would you like to go? 🌍",
 };
 
-export function useChat(tripId, initialMessages, initialItinerary, initialPhase, userId) {
+export function useChat(tripId, initialMessages, initialItinerary, initialItineraryJson, initialPhase, userId) {
   const [messages, setMessages] = useState(initialMessages ?? [INITIAL_MSG]);
   const [phase, setPhase] = useState(() => initialPhase ?? (initialMessages ? 'complete' : 'collecting'));
   const [tripInfo, setTripInfo] = useState(null);
   const [itinerary, setItinerary] = useState(initialItinerary ?? null);
+  const [itineraryJson, setItineraryJson] = useState(initialItineraryJson ?? null);
   const [isLoading, setIsLoading] = useState(false);
   const [planStatus, setPlanStatus] = useState('');
   const [isModifying, setIsModifying] = useState(false);
@@ -62,7 +63,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase,
         try {
           const { modify_id } = await startModification(
             tripId,
-            itinerary,
+            itineraryJson,
             response.modification_request,
             _tripContext(),
           );
@@ -72,8 +73,10 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase,
             if (event.type === 'status') {
               setModifyStatus(event.message);
             } else if (event.type === 'complete') {
-              const updatedItinerary = event.itinerary;
-              if (updatedItinerary) setItinerary(updatedItinerary);
+              const updatedJson = event.itinerary_json ?? null;
+              const updatedMd = event.itinerary ?? null;
+              if (updatedJson) setItineraryJson(updatedJson);
+              if (updatedMd) setItinerary(updatedMd);
               setIsModifying(false);
               setModifyStatus('');
               const doneMsg = `Done! Your **${response.modification_request.what}** has been updated`
@@ -81,7 +84,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase,
                 + `. Check the plan panel to see the changes. 🎉`;
               const doneMessage = { role: 'assistant', content: doneMsg };
               setMessages(prev => [...prev, doneMessage]);
-              saveConversation(userId, tripId, { messages: [...allMessages, doneMessage], itinerary: updatedItinerary ?? itinerary, phase: 'complete' });
+              saveConversation(userId, tripId, { messages: [...allMessages, doneMessage], itinerary: updatedMd ?? itinerary, itinerary_json: updatedJson ?? itineraryJson, phase: 'complete' });
             } else if (event.type === 'error') {
               setIsModifying(false);
               setModifyStatus('');
@@ -138,12 +141,13 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase,
       if (event.type === 'status') {
         setPlanStatus(event.message);
       } else if (event.type === 'complete') {
-        setItinerary(event.itinerary);
+        if (event.itinerary_json) setItineraryJson(event.itinerary_json);
+        if (event.itinerary) setItinerary(event.itinerary);
         setPhase('complete');
         const doneMsg = `Your **${tripInfo.days}-day itinerary** for **${tripInfo.destination}** is ready! 🎉\n\nSwitch to the **Itinerary Plan** tab to view it. You can also ask me any questions about your trip here!`;
         setMessages(prev => {
           const newMsgs = [...prev, { role: 'assistant', content: doneMsg }];
-          saveConversation(userId, tripId, { messages: newMsgs, itinerary: event.itinerary, phase: 'complete' });
+          saveConversation(userId, tripId, { messages: newMsgs, itinerary: event.itinerary, itinerary_json: event.itinerary_json, phase: 'complete' });
           return newMsgs;
         });
       } else if (event.type === 'error') {
@@ -154,7 +158,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase,
   }, [tripId, tripInfo]);
 
   return {
-    messages, phase, tripInfo, itinerary,
+    messages, phase, tripInfo, itinerary, itineraryJson,
     isLoading, planStatus,
     isModifying, modifyStatus,
     sessionId,

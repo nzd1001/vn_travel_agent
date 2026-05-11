@@ -215,31 +215,56 @@ plan_itinerary_task:
       - Compare grand total to budget in {preferences}; if over budget, substitute
         expensive activities with free alternatives (parks, temples, markets).
   expected_output: >
-    A detailed, day-by-day itinerary formatted as a structured markdown document:
+    A valid JSON object (no markdown fences, no extra text) with this exact schema:
 
-    ## Accommodation
-    - Recommended hotel: name, nightly price, total for {days} nights, location, why chosen
+    {
+      "destination": "string",
+      "start_date": "YYYY-MM-DD",
+      "days": [
+        {
+          "number": 1,
+          "date": "YYYY-MM-DD",
+          "theme": "string",
+          "weather": "string (empty if unavailable)",
+          "sections": [
+            {
+              "label": "Morning | Lunch | Afternoon | Dinner | Evening",
+              "section_time": "HH:MM AM - HH:MM PM",
+              "activities": [
+                {
+                  "time": "HH:MM AM",
+                  "name": "Place or restaurant name",
+                  "description": "Brief description",
+                  "address": "Full street address",
+                  "cost": "Free | $X | $X-Y per person",
+                  "travel": "X min by taxi/walk/bus to next stop"
+                }
+              ]
+            }
+          ],
+          "total_cost": "$X"
+        }
+      ],
+      "accommodation": {
+        "name": "Hotel name",
+        "price": "$X/night",
+        "address": "Full street address",
+        "description": "Why chosen",
+        "total": "$X for N nights"
+      },
+      "cost_summary": {
+        "accommodation_total": "$X",
+        "daily_totals": ["$X", "$Y"],
+        "grand_total": "$X",
+        "budget": "$X",
+        "notes": "Under/over budget by $X"
+      }
+    }
 
-    ## Day-by-Day Plan
-    For each day (Day 1: [Date] — [Theme], Day 2: [Date] — [Theme], etc.):
-    - Day theme and rationale
-    - Weather note (if available)
-    - Morning activities (9:00 AM – 12:00 PM) with times, text addresses, entry fees
-    - Travel: "~X min by taxi" between each stop (sourced from Goong)
-    - Lunch recommendation: restaurant name, cuisine, estimated cost per person
-    - Afternoon activities (1:00 PM – 5:00 PM) with times, text addresses, entry fees
-    - Dinner recommendation: restaurant name, cuisine, estimated cost per person
-    - Evening suggestion or free time
-    - Daily subtotal: activities + meals + transport
-    - Running cumulative total
-
-    ## Cost Summary
-    - Accommodation: X nights × $Y/night = $Z
-    - Day-by-day totals
-    - Grand total vs. stated budget
-    - Notes on any budget substitutions made
-
-    Formatted as markdown without code fences.
+    Rules:
+    - Include ALL days, sections, and activities from the plan.
+    - Use empty string "" for any missing optional field — never null or undefined.
+    - Output ONLY the JSON object — no preamble, no explanation, no code fences.
   agent: itinerary_planner
   context:
     - synthesize_research_task

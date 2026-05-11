@@ -20,7 +20,8 @@ class ModificationJob:
     modify_id: str
     trip_id: str
     status: str = "pending"  # pending → running → complete → error
-    updated_itinerary: Optional[str] = field(default=None)
+    updated_itinerary_json: Optional[dict] = field(default=None)
+    updated_itinerary: Optional[str] = field(default=None)  # markdown for MapView/download
     error: Optional[str] = field(default=None)
 
 
@@ -57,10 +58,11 @@ class TripStore:
         with self._lock:
             return self._jobs.get(trip_id)
 
-    def update_itinerary(self, trip_id: str, itinerary: str) -> None:
+    def update_itinerary(self, trip_id: str, itinerary_json: dict, itinerary: str) -> None:
         with self._lock:
             job = self._jobs.get(trip_id)
             if job and job.result:
+                job.result["itinerary_json"] = itinerary_json
                 job.result["itinerary"] = itinerary
 
     # ── modification jobs ──────────────────────────────────────────────────
@@ -74,10 +76,11 @@ class TripStore:
             if modify_id in self._modifications:
                 self._modifications[modify_id].status = "running"
 
-    def set_modification_result(self, modify_id: str, updated_itinerary: str) -> None:
+    def set_modification_result(self, modify_id: str, updated_itinerary_json: dict, updated_itinerary: str) -> None:
         with self._lock:
             if modify_id in self._modifications:
                 self._modifications[modify_id].status = "complete"
+                self._modifications[modify_id].updated_itinerary_json = updated_itinerary_json
                 self._modifications[modify_id].updated_itinerary = updated_itinerary
 
     def set_modification_error(self, modify_id: str, error: str) -> None:

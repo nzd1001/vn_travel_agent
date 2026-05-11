@@ -62,12 +62,12 @@ export async function getPlacePhoto(name) {
 /**
  * Start a modification job for an existing plan.
  */
-export async function startModification(tripId, currentItinerary, modification, tripContext = null) {
+export async function startModification(tripId, currentItineraryJson, modification, tripContext = null) {
   const res = await fetch(`/api/plan/${tripId}/modify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({
-      current_itinerary: currentItinerary,
+      current_itinerary_json: currentItineraryJson,
       modification,
       trip_context: tripContext,
     }),

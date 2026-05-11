@@ -48,6 +48,8 @@ Required in `.env`:
 | `GOONG_KEY` | Goong Maps API (geocoding, routing tools) |
 | `TRIPADVISOR_API_KEY` | TripAdvisor Content API for location search, details, reviews, and photos |
 | `RAPID_API_KEY` | Booking.com via RapidAPI for hotel search and details |
+| `JWT_SECRET_KEY` | (optional) Secret for signing JWTs — defaults to a dev placeholder if absent |
+| `DATABASE_URL` | (optional) SQLAlchemy DB URL — defaults to `sqlite:///data/travel_agent.db` |
 | `LANGFUSE_PUBLIC_KEY` | (optional) Langfuse tracing via OpenLit — disabled if absent |
 | `LANGFUSE_SECRET_KEY` | (optional) Langfuse tracing via OpenLit — disabled if absent |
 
@@ -63,41 +65,71 @@ The project has three frontends that share the same CrewAI backend:
 
 Serves the React frontend at `http://localhost:8000`. Key modules:
 
-- **`server.py`** — FastAPI app with CORS for `localhost:3001`. Endpoints:
+- **`server.py`** — FastAPI app with CORS for `localhost:3001`. Calls `init_db()` on startup. Endpoints:
   - `GET /api/health` — liveness check
-  - `POST /api/chat` — conversational assistant (`chat_agent.py`) that gathers trip info and fires `confirm_trip_ready` tool call when ready
+  - `POST /api/chat` — conversational assistant (`chat_agent.py`). Accepts optional `session_id` and `itinerary`. Persists messages to DB for logged-in users. Returns `ready_to_plan`, `trip_info`, and optionally `modification_requested` + `modification_request`.
   - `POST /api/plan/start` — kicks off CrewAI pipeline in a background thread; returns `trip_id`
   - `GET /api/plan/{trip_id}/stream` — SSE stream polling job status (heartbeat every 3s, emits `complete`/`error`)
+  - `POST /api/plan/{trip_id}/modify` — starts a modification mini-crew in a background thread; returns `modify_id`
+  - `GET /api/plan/{trip_id}/modify/{modify_id}/stream` — SSE stream for modification status; emits `complete` with updated `itinerary_json` and `itinerary`
   - `GET /api/plan/{trip_id}/download/zip` — returns ZIP of `travel_itinerary.md`, `calendar_events.txt`, and `.ics`
   - `GET /api/photos?q=<place>` — fetches a TripAdvisor photo URL for a place name; in-process cache
-- **`chat_agent.py`** — GPT-4o chat assistant named "Hành Trình AI". Uses an OpenAI function-calling tool (`confirm_trip_ready`) to signal when destination, days, start_date, and budget are collected. Returns `ready_to_plan=True` and a `TripInfo` object.
-- **`models.py`** — Pydantic models: `Message`, `ChatRequest`, `ChatResponse`, `TripInfo`, `PlanRequest`
-- **`trip_store.py`** — Thread-safe in-memory store (`TripStore`) tracking job status (`pending` → `running` → `complete`/`error`)
+- **`auth.py`** — JWT auth router (prefix `/api/auth`). Endpoints: `POST /register`, `POST /login`, `GET /me`. Uses HS256 JWTs (30-day expiry). Passwords hashed via `user_repo`.
+- **`deps.py`** — `get_optional_user` FastAPI dependency: extracts user ID from Bearer token if present, returns `None` for unauthenticated requests.
+- **`chat_agent.py`** — GPT-4o chat assistant named "Hành Trình AI". Uses OpenAI function-calling tools (`confirm_trip_ready`, `request_modification`) to signal when to plan or when user wants to modify the itinerary. Returns `ready_to_plan=True`/`modification_requested=True` with structured request objects.
+- **`models.py`** — Pydantic models: `Message`, `ChatRequest`, `ChatResponse`, `TripInfo` (destination, days, start_date, budget, people, interests, accommodation, special_requests), `ModificationRequest` (what, details, day), `ModifyPlanRequest`, `PlanRequest`
+- **`itinerary_schema.py`** — Pydantic schema for structured itinerary JSON: `ItineraryJSON`, `Day`, `Section`, `Activity`, `Accommodation`, `CostSummary`. Used as `output_pydantic` on the planner task and for modification output validation.
+- **`itinerary_utils.py`** — `extract_day_section(itinerary, day)` helper: extracts a single `## Day N` block from markdown by regex.
+- **`preferences.py`** — `format_user_profile()` builds a profile string injected into chat context. `extract_preferences_from_trip()` calls GPT-4o after planning to extract and persist user preferences from the conversation.
+- **`trip_store.py`** — Thread-safe in-memory store (`TripStore`) tracking `PlanJob` (`pending` → `running` → `complete`/`error`) and `ModificationJob`. `PlanJob` stores destination, days, start_date, and preferences for use in modification inputs. `update_itinerary()` patches a completed job's result after modification.
+
+### Database (`src/ai_travel_agent/db/`)
+
+SQLite via SQLAlchemy. DB file: `data/travel_agent.db` (auto-created). Override with `DATABASE_URL`.
+
+- **`database.py`** — `engine`, `SessionLocal`, `Base`, `init_db()`. `init_db()` drops and recreates tables if the schema is stale (column set mismatch on `users`).
+- **`models.py`** — `User` (id, email, name, password_hash, avatar_url, preferences_json, created_at, updated_at), `ChatSession` (id, user_id, created_at), `ChatMessage` (id, session_id, role, content, created_at).
+- **`user_repo.py`** — CRUD helpers: `create_user`, `get_user_by_email`, `get_user_by_id`, `verify_password`, `create_session`, `save_message`, `get_recent_messages`, `update_preferences`.
 
 ### React Frontend (`app/src/`)
 
 Built with Create React App on port 3001. Key components:
 
-- **`pages/ChatPage.jsx`** — main page; drives the chat → confirm → plan flow via `useChat` hook
+- **`pages/ChatPage.jsx`** — main page; drives the chat → confirm → plan → modify flow via `useChat` hook
 - **`pages/HomePage.jsx`** — landing page
-- **`components/PlanView.jsx`** — renders the completed itinerary with tabbed `ItineraryView`
-- **`components/ItineraryView.jsx`** / **`ItineraryView.css`** — tabbed day-by-day itinerary with activity cards and TripAdvisor photos
+- **`components/PlanView.jsx`** — renders completed itinerary with tabbed `ItineraryView` and `MapView`. Shows `modifyStatus` overlay on the map panel while a modification is running.
+- **`components/ItineraryView.jsx`** / **`ItineraryView.css`** — tabbed day-by-day itinerary with activity cards and TripAdvisor photos. Prefers `itineraryJson` (structured) over markdown parsing via `parseItinerary`. Shows accommodation card with hotel photo.
 - **`components/ChatInput.jsx`**, **`ChatMessage.jsx`**, **`TripCard.jsx`**, **`MapView.jsx`** — UI primitives
-- **`hooks/useChat.js`** — manages chat messages and `POST /api/chat` calls
+- **`hooks/useChat.js`** — manages chat messages, `POST /api/chat` calls, plan confirmation flow, and modification flow (`isModifying`, `modifyStatus`). Accepts `userId` for per-user localStorage scoping.
 - **`hooks/useTrips.js`** — manages plan start and SSE streaming
-- **`utils/api.js`** — fetch helpers for the FastAPI backend
-- **`utils/parseItinerary.js`** — parses raw markdown itinerary into structured day/activity objects
-- **`utils/storage.js`** — localStorage helpers
+- **`hooks/useAuth.js`** — auth state; `getStoredToken()` used by `api.js` to attach Bearer tokens
+- **`utils/api.js`** — fetch helpers: `sendChatMessage`, `startPlanning`, `streamPlanning`, `startModification`, `streamModification`, `getDownloadUrl`, `getPlacePhoto`. All mutating calls include `Authorization: Bearer <token>` via `authHeaders()`.
+- **`utils/parseItinerary.js`** — parses raw markdown itinerary into structured day/activity objects (fallback when `itineraryJson` is unavailable)
+- **`utils/storage.js`** — localStorage helpers for persisting conversation state (messages, itinerary, itinerary_json, phase) keyed by userId + tripId
 
 ### CrewAI Pipeline (`src/ai_travel_agent/`)
 
-Three agents run sequentially (defined in `config/agents.yaml`, wired in `crew.py`):
+Six agents defined in `config/agents.yaml`, wired in `crew.py`. The first three research tasks run in **parallel** (`async_execution=True`); subsequent tasks are sequential.
 
-1. **`destination_researcher`** — Uses `SerperDevTool` (web search) + `OpenWeatherAssistantTool` + three `TripAdvisorTool`s to gather destination info, attractions, restaurants, accommodations, and weather.
-2. **`itinerary_planner`** — Consumes researcher output to produce a day-by-day markdown itinerary with times, costs, and route-optimized scheduling via Goong tools.
-3. **`calendar_formatter`** — Transforms the itinerary into structured calendar events, then calls `CalendarGeneratorTool` to write a `.ics` file.
+1. **`hotel_researcher`** — Uses three `BookingTool`s to research hotels and accommodation options.
+2. **`restaurant_researcher`** — Uses three `TripAdvisorTool`s + optional `SerperDevTool` to research signature dishes and top eateries.
+3. **`attractions_researcher`** — Uses three `TripAdvisorTool`s + `OpenWeatherAssistantTool` + optional `SerperDevTool` to research attractions and weather.
+4. **`research_synthesizer`** — No tools. Merges the three parallel research reports into a single structured brief. Receives context from all three research tasks.
+5. **`location_geocoder`** — Uses `GoongGeocodeTool` + optional `SerperDevTool` to geocode every named location from the brief into a validated coordinate table.
+6. **`itinerary_planner`** — Uses `OpenWeatherAssistantTool` + `GoongDistanceMatrixTool` + `GoongTripOptimizationTool`. Produces the final itinerary as a **JSON object** matching `ItineraryJSON` schema, saved to `exports/travel_itinerary.json`. Receives context from `synthesize_research_task` and `geocode_locations_task`.
 
-Task definitions (descriptions, expected outputs, agent assignments, context dependencies) live in `config/tasks.yaml`. The `context:` key on tasks controls which prior task outputs are passed forward.
+Task definitions (descriptions, expected outputs, agent assignments, context dependencies) live in `config/tasks.yaml`.
+
+#### Modification Mini-Crew (`AiTravelAgent.modification_crew()`)
+
+Assembles a targeted 1-2 agent crew to apply a single change to an existing itinerary:
+
+- `hotel` change → `hotel_researcher` (Booking tools) + `itinerary_planner`
+- `restaurant` change → `restaurant_researcher` (TripAdvisor) + `itinerary_planner`
+- `activity` change → `attractions_researcher` (TripAdvisor) + `itinerary_planner`
+- `schedule`/`general` → `itinerary_planner` only
+
+The planner always receives the full current `itinerary_json` and must return the complete updated JSON preserving all unaffected days.
 
 ### Custom Tools (`src/ai_travel_agent/tools/`)
 
@@ -118,9 +150,13 @@ Task definitions (descriptions, expected outputs, agent assignments, context dep
 
 ### Output Files
 
-Both entry points write to `exports/` in the working directory:
+The FastAPI pipeline writes to `exports/` in the working directory:
+- `travel_itinerary.json` — primary output; structured `ItineraryJSON` from the planner task
+- `travel_itinerary.md` — generated from the JSON by `itinerary_json_to_markdown()` in `server.py`
+- `calendar_events.txt` — calendar event text
 - `<destination>_itinerary.ics` — importable calendar file
-- The Streamlit UI and FastAPI server also write `travel_itinerary.md` and `calendar_events.txt`, and bundle all files into a ZIP for download.
+
+All four files are bundled into `travel_package.zip` for download.
 
 ### Knowledge
 

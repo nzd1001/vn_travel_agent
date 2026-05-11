@@ -6,6 +6,7 @@ from typing import List
 import json
 import os
 from urllib import error, request
+from ai_travel_agent.api.itinerary_schema import ItineraryJSON
 from ai_travel_agent.tools.custom_tool import CalendarGeneratorTool, OpenWeatherAssistantTool
 from ai_travel_agent.tools.tripadvisor_tool import (
     TripAdvisorSearchTool,
@@ -214,7 +215,8 @@ class AiTravelAgent():
         os.makedirs('exports', exist_ok=True)
         return Task(
             config=self.tasks_config['plan_itinerary_task'],  # type: ignore[index]
-            output_file='exports/travel_itinerary.md',
+            output_pydantic=ItineraryJSON,
+            output_file='exports/travel_itinerary.json',
         )
 
     # ------------------------------------------------------------------ crew
@@ -241,26 +243,36 @@ class AiTravelAgent():
         details = modification.get("details", "")
         day = modification.get("day", "")
         trip_context = modification.get("trip_context", "")
-        current_itinerary = modification.get("current_itinerary", "")
+        current_itinerary_json = modification.get("current_itinerary_json", {})
 
         day_scope = f"Day {day} only" if day else "all days"
 
-        _modify_task_desc = f"""\
-You are given the COMPLETE travel itinerary and a modification request.
-Apply the requested change and return the COMPLETE updated itinerary — every day, every section.
+        _json_schema_reminder = """\
+Return the COMPLETE updated itinerary as a valid JSON object matching this schema exactly:
+{ "destination", "start_date", "days": [{ "number", "date", "theme", "weather",
+  "sections": [{ "label", "section_time", "activities": [{ "time", "name",
+  "description", "address", "cost", "travel" }] }], "total_cost" }],
+  "accommodation": { "name", "price", "address", "description", "total" },
+  "cost_summary": { "accommodation_total", "daily_totals", "grand_total", "budget", "notes" } }
+Use "" for missing fields. Output ONLY the JSON — no preamble, no explanation, no code fences.\
+"""
 
-Current itinerary:
-{current_itinerary}
+        _modify_task_desc = f"""\
+You are given the current travel itinerary as JSON and a modification request.
+Apply the requested change to the relevant part(s) only. Preserve all days and activities NOT affected.
+
+Current itinerary JSON:
+{json.dumps(current_itinerary_json, ensure_ascii=False, indent=2)}
 
 Trip context: {trip_context}
 Modification ({day_scope}): {details}
 
 RULES:
-- Preserve ALL ## Day headings, time slots, and activities that are NOT affected by the change.
+- Preserve ALL days, sections, and activities NOT affected by the change.
 - Apply the change only to {day_scope} and only to what was requested.
-- Use real names, addresses, and prices from the research task output.
-- Update any cost subtotals or grand total affected by the change.
-- Return the COMPLETE itinerary markdown (every day) — no preamble, no explanation.\
+- Use real names, addresses, and prices.
+- Update total_cost on affected days and cost_summary if costs change.
+{_json_schema_reminder}\
 """
 
         if what == "hotel":
@@ -283,7 +295,8 @@ Output: for each hotel — name, address, price/night (USD), rating, key ameniti
             )
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated complete itinerary with new hotel",
+                expected_output="Complete updated itinerary JSON with new hotel",
+                output_pydantic=ItineraryJSON,
                 agent=self.itinerary_planner(),
                 context=[research_task],
             )
@@ -308,7 +321,8 @@ Output: for each restaurant — name, address, price range per person, rating, m
             )
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated complete itinerary with new restaurant",
+                expected_output="Complete updated itinerary JSON with new restaurant",
+                output_pydantic=ItineraryJSON,
                 agent=self.itinerary_planner(),
                 context=[research_task],
             )
@@ -333,7 +347,8 @@ Output: for each activity — name, address, entry fee, visit duration, rating.\
             )
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output=f"Updated complete itinerary with new activity",
+                expected_output="Complete updated itinerary JSON with new activity",
+                output_pydantic=ItineraryJSON,
                 agent=self.itinerary_planner(),
                 context=[research_task],
             )
@@ -343,7 +358,8 @@ Output: for each activity — name, address, entry fee, visit duration, rating.\
             # "schedule" or "general" — planner only, no data lookup needed
             modify_task = Task(
                 description=_modify_task_desc,
-                expected_output="Complete updated itinerary",
+                expected_output="Complete updated itinerary JSON",
+                output_pydantic=ItineraryJSON,
                 agent=self.itinerary_planner(),
             )
             tasks = [modify_task]

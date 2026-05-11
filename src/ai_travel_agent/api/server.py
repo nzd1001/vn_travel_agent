@@ -91,6 +91,47 @@ def _format_preferences(info) -> str:
     return "\n".join(parts)
 
 
+def itinerary_json_to_markdown(data: dict) -> str:
+    lines = [f"# Travel Itinerary: {data.get('destination', '')}", ""]
+    acc = data.get("accommodation")
+    if acc:
+        lines += ["## Accommodation", f"**Hotel Name**: {acc.get('name', '')}"]
+        if acc.get("address"):     lines.append(f"**Location**: {acc['address']}")
+        if acc.get("price"):       lines.append(f"**Nightly Rate**: {acc['price']}")
+        if acc.get("total"):       lines.append(f"**Total for stay**: {acc['total']}")
+        if acc.get("description"): lines.append(f"**Why Chosen**: {acc['description']}")
+        lines.append("")
+    for day in data.get("days", []):
+        lines.append(f"### Day {day['number']}: {day.get('date', '')} — {day.get('theme', '')}")
+        if day.get("weather"):
+            lines.append(f"**Weather Note**: {day['weather']}")
+        lines.append("")
+        for sec in day.get("sections", []):
+            st = sec.get("section_time", "")
+            lines.append(f"#### {sec.get('label', '')} ({st})" if st else f"#### {sec.get('label', '')}")
+            for act in sec.get("activities", []):
+                t, n = act.get("time", ""), act.get("name", "")
+                lines.append(f"- **{t} - {n}**" if t else f"- **{n}**")
+                if act.get("description"): lines.append(f"  - **Description**: {act['description']}")
+                if act.get("address"):     lines.append(f"  - **Address**: {act['address']}")
+                if act.get("cost"):        lines.append(f"  - **Estimated Cost**: {act['cost']}")
+                if act.get("travel"):      lines.append(f"  - **Travel**: {act['travel']}")
+            lines.append("")
+        if day.get("total_cost"):
+            lines.append(f"**Daily Total**: {day['total_cost']}")
+        lines.append("")
+    cs = data.get("cost_summary")
+    if cs:
+        lines.append("## Cost Summary")
+        if cs.get("accommodation_total"): lines.append(f"- Accommodation: {cs['accommodation_total']}")
+        for i, dt in enumerate(cs.get("daily_totals", []), 1):
+            lines.append(f"- Day {i}: {dt}")
+        if cs.get("grand_total"): lines.append(f"- **Grand Total**: {cs['grand_total']}")
+        if cs.get("budget"):      lines.append(f"- Budget: {cs['budget']}")
+        if cs.get("notes"):       lines.append(f"- {cs['notes']}")
+    return "\n".join(lines)
+
+
 def _run_planning(
     trip_id: str,
     destination: str,
@@ -108,12 +149,17 @@ def _run_planning(
             "start_date": start_date,
             "preferences": preferences,
         })
-        itinerary = Path("exports/travel_itinerary.md").read_text(encoding="utf-8")
-        calendar_events = Path("exports/calendar_events.txt").read_text(encoding="utf-8")
+        json_path = Path("exports/travel_itinerary.json")
+        itinerary_json = json.loads(json_path.read_text(encoding="utf-8"))
+        itinerary_md = itinerary_json_to_markdown(itinerary_json)
+        Path("exports/travel_itinerary.md").write_text(itinerary_md, encoding="utf-8")
+        cal_path = Path("exports/calendar_events.txt")
+        calendar_events = cal_path.read_text(encoding="utf-8") if cal_path.exists() else ""
         ics_files = sorted(Path("exports").glob("*.ics"), key=lambda p: p.stat().st_mtime)
         ics_filename = ics_files[-1].name if ics_files else ""
         trip_store.set_result(trip_id, {
-            "itinerary": itinerary,
+            "itinerary_json": itinerary_json,
+            "itinerary": itinerary_md,
             "calendar_events": calendar_events,
             "ics_filename": ics_filename,
         })
@@ -146,9 +192,13 @@ def _run_modification(trip_id: str, modify_id: str, modification: dict) -> None:
     trip_store.set_modification_running(modify_id)
     try:
         result = AiTravelAgent().modification_crew(modification).kickoff(inputs=modification)
-        updated_itinerary = str(result)
-        trip_store.set_modification_result(modify_id, updated_itinerary)
-        trip_store.update_itinerary(trip_id, updated_itinerary)
+        if hasattr(result, 'pydantic') and result.pydantic:
+            updated_json = result.pydantic.model_dump()
+        else:
+            updated_json = json.loads(str(result))
+        updated_md = itinerary_json_to_markdown(updated_json)
+        trip_store.set_modification_result(modify_id, updated_json, updated_md)
+        trip_store.update_itinerary(trip_id, updated_json, updated_md)
     except Exception as exc:
         trip_store.set_modification_error(modify_id, str(exc))
 
@@ -231,7 +281,7 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
         "details": mod.details,
         "day": str(mod.day) if mod.day else "",
         "trip_context": req.trip_context or "",
-        "current_itinerary": req.current_itinerary,
+        "current_itinerary_json": req.current_itinerary_json,
         # Agent template variables from agents.yaml
         "destination": job.destination,
         "days": job.days,
@@ -265,8 +315,8 @@ def stream_modification(trip_id: str, modify_id: str):
         while True:
             time.sleep(3)
             mod = trip_store.get_modification(modify_id)
-            if mod and mod.status == "complete" and mod.updated_itinerary:
-                yield f"data: {json.dumps({'type': 'complete', 'itinerary': mod.updated_itinerary})}\n\n"
+            if mod and mod.status == "complete" and mod.updated_itinerary_json:
+                yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': mod.updated_itinerary_json, 'itinerary': mod.updated_itinerary})}\n\n"
                 return
             if mod and mod.status == "error":
                 yield f"data: {json.dumps({'type': 'error', 'message': mod.error})}\n\n"

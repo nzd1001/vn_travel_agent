@@ -2,7 +2,7 @@ import ItineraryView from './ItineraryView';
 import MapView from './MapView';
 import { getDownloadUrl } from '../utils/api';
 
-export default function PlanView({ itinerary, planStatus, modifyStatus, tripId, destination, days }) {
+export default function PlanView({ itinerary, itineraryJson, planStatus, modifyStatus, tripId, destination, days }) {
   if (planStatus) {
     return (
       <div className="plan-view">
@@ -40,7 +40,7 @@ export default function PlanView({ itinerary, planStatus, modifyStatus, tripId, 
         </a>
       </div>
       <div className="plan-content">
-        <ItineraryView itinerary={itinerary} destination={destination} />
+        <ItineraryView itinerary={itinerary} itineraryJson={itineraryJson} destination={destination} />
         <div className="plan-map-panel" style={{ position: 'relative' }}>
           <h3>Locations</h3>
           <MapView itinerary={itinerary} destination={destination} />

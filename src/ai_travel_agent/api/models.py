@@ -53,6 +53,6 @@ class PlanRequest(BaseModel):
 
 
 class ModifyPlanRequest(BaseModel):
-    current_itinerary: str
+    current_itinerary_json: dict
     modification: ModificationRequest
     trip_context: Optional[str] = None

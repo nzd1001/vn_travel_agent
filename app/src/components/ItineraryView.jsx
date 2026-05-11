@@ -5,8 +5,11 @@ import { parseItinerary } from '../utils/parseItinerary';
 import { getPlacePhoto } from '../utils/api';
 import './ItineraryView.css';
 
-export default function ItineraryView({ itinerary, destination }) {
-  const trip = useMemo(() => parseItinerary(itinerary), [itinerary]);
+export default function ItineraryView({ itinerary, itineraryJson, destination }) {
+  const trip = useMemo(() => {
+    if (itineraryJson && itineraryJson.days?.length) return itineraryJson;
+    return parseItinerary(itinerary);
+  }, [itineraryJson, itinerary]);
   const [activeDay, setActiveDay] = useState(0);
   const [hotelImg, setHotelImg] = useState(undefined);
 
@@ -36,7 +39,7 @@ export default function ItineraryView({ itinerary, destination }) {
     (sum, d) => sum + d.sections.reduce((s, sec) => s + sec.activities.length, 0),
     0
   );
-  const tripTotal = estimateTotal(trip.days);
+  const tripTotal = trip.cost_summary?.grand_total || estimateTotal(trip.days);
 
   return (
     <div className="itin-view">
@@ -93,7 +96,7 @@ export default function ItineraryView({ itinerary, destination }) {
         {trip.days.map((d, i) => (
           <button
             key={d.number}
-            className={`itin-tab${i === activeDay ? ' itin-tab--active' : ''}`}
+            className={`itin-tab${i === safeDay ? ' itin-tab--active' : ''}`}
             onClick={() => setActiveDay(i)}
           >
             Day {d.number}
@@ -122,36 +125,21 @@ export default function ItineraryView({ itinerary, destination }) {
           )}
         </div>
 
-        {/* Activity sections */}
         {day.sections.map((sec, secIdx) => (
           <div key={secIdx} className="itin-section">
-            <div className="itin-section-label">{sec.label}</div>
+            <div className="itin-section-label">
+              {sec.label}{(sec.section_time || sec.sectionTime) ? ` · ${sec.section_time || sec.sectionTime}` : ''}
+            </div>
             {sec.activities.map((act, i) => (
               <ActivityCard key={i} activity={act} />
             ))}
           </div>
         ))}
 
-        {/* Daily cost footer */}
-        {day.totalCost && (
+        {(day.total_cost || day.totalCost) && (
           <div className="itin-day-footer">
             <span className="itin-day-footer__label">Daily Total</span>
-            <span className="itin-day-footer__cost">{day.totalCost}</span>
-          </div>
-        )}
-
-        {/* Tips — only on last day's tab */}
-        {safeDay === trip.days.length - 1 && day.tips.length > 0 && (
-          <div className="itin-section">
-            <div className="itin-section-label">Practical Tips</div>
-            <div className="itin-tips">
-              {day.tips.map((tip, i) => (
-                <div key={i} className="itin-tip">
-                  <span className="itin-tip__label">{tip.label}</span>
-                  <span>{tip.text}</span>
-                </div>
-              ))}
-            </div>
+            <span className="itin-day-footer__cost">{day.total_cost || day.totalCost}</span>
           </div>
         )}
       </div>
@@ -217,8 +205,8 @@ function ActivityCard({ activity }) {
   );
 }
 
-/** Format date for tab display. Handles "YYYY-MM-DD" and "May 20, 2026". */
 function shortDate(dateStr) {
+  if (!dateStr) return '';
   const isoM = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (isoM) {
     const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -239,17 +227,15 @@ function formatTime(time) {
   return time;
 }
 
-/** Sum daily costs across all days. Handles both "$65" and "630,000 VND (~27.5 USD)" formats. */
 function estimateTotal(days) {
   let total = 0;
   let hasCost = false;
   for (const d of days) {
-    if (!d.totalCost) continue;
-    // Prefer USD amount in parentheses: "(~27.5 USD)"
-    const usdM = d.totalCost.match(/\(~?([\d.]+)\s*USD\)/i);
+    const tc = d.total_cost || d.totalCost || '';
+    if (!tc) continue;
+    const usdM = tc.match(/\(~?([\d.]+)\s*USD\)/i);
     if (usdM) { total += parseFloat(usdM[1]); hasCost = true; continue; }
-    // Fall back to plain dollar: "$65"
-    const dolM = d.totalCost.match(/\$?([\d,]+)/);
+    const dolM = tc.match(/\$?([\d,]+)/);
     if (dolM) { total += parseInt(dolM[1].replace(/,/g, ''), 10); hasCost = true; }
   }
   return hasCost ? `$${Math.round(total)}` : '';

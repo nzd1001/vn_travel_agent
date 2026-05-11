@@ -17,16 +17,17 @@ export default function ChatPage() {
   const messagesEndRef = useRef(null);
 
   const saved = getConversation(userId, tripId);
-  const initialMessages  = saved?.messages?.length ? saved.messages : null;
-  const initialItinerary = saved?.itinerary ?? null;
-  const initialPhase     = saved?.phase ?? null;
+  const initialMessages      = saved?.messages?.length ? saved.messages : null;
+  const initialItinerary     = saved?.itinerary ?? null;
+  const initialItineraryJson = saved?.itinerary_json ?? null;
+  const initialPhase         = saved?.phase ?? null;
 
   const {
-    messages, phase, tripInfo, itinerary,
+    messages, phase, tripInfo, itinerary, itineraryJson,
     isLoading, planStatus,
     isModifying, modifyStatus,
     sendMessage, cancelConfirm, confirmPlanning,
-  } = useChat(tripId, initialMessages, initialItinerary, initialPhase, userId);
+  } = useChat(tripId, initialMessages, initialItinerary, initialItineraryJson, initialPhase, userId);
 
   const existingTrip = trips.find(t => t.id === tripId);
   const destination  = tripInfo?.destination ?? existingTrip?.destination;
@@ -94,6 +95,7 @@ export default function ChatPage() {
           <div className="plan-panel">
             <PlanView
               itinerary={itinerary}
+              itineraryJson={itineraryJson}
               planStatus={phase === 'planning' ? planStatus : null}
               modifyStatus={isModifying ? modifyStatus : null}
               tripId={tripId}
