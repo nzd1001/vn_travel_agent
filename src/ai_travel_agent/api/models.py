@@ -10,6 +10,7 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     messages: List[Message]
     itinerary: Optional[str] = None
+    session_id: Optional[str] = None
 
 
 class TripInfo(BaseModel):
@@ -42,11 +43,13 @@ class ChatResponse(BaseModel):
     trip_info: Optional[TripInfo] = None
     modification_requested: bool = False
     modification_request: Optional[ModificationRequest] = None
+    session_id: Optional[str] = None
 
 
 class PlanRequest(BaseModel):
     trip_id: str
     trip_info: TripInfo
+    session_id: Optional[str] = None
 
 
 class ModifyPlanRequest(BaseModel):

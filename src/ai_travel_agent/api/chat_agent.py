@@ -85,10 +85,12 @@ _MODIFICATION_TOOL = {
 }
 
 
-def chat(messages: List[Message], itinerary: Optional[str] = None) -> ChatResponse:
+def chat(messages: List[Message], itinerary: Optional[str] = None, user_profile: Optional[str] = None) -> ChatResponse:
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
     system_content = _SYSTEM_PROMPT
+    if user_profile:
+        system_content = f"## Returning User Profile\n{user_profile}\n\n" + system_content
     if itinerary:
         system_content += f"\n\n## Current Itinerary\n{itinerary}"
 

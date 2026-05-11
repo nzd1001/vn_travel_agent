@@ -16,6 +16,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
   const [planStatus, setPlanStatus] = useState('');
   const [isModifying, setIsModifying] = useState(false);
   const [modifyStatus, setModifyStatus] = useState('');
+  const [sessionId, setSessionId] = useState(null);
   const cleanupRef = useRef(null);
   const modifyCleanupRef = useRef(null);
 
@@ -38,8 +39,10 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
     try {
       const response = await sendChatMessage(
         newMessages,
-        phase === 'complete' ? itinerary : null
+        phase === 'complete' ? itinerary : null,
+        sessionId,
       );
+      if (response.session_id) setSessionId(response.session_id);
 
       const allMessages = [...newMessages, { role: 'assistant', content: response.message }];
       setMessages(allMessages);
@@ -107,7 +110,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
     } finally {
       setIsLoading(false);
     }
-  }, [messages, phase, tripId, itinerary, isModifying, _tripContext]);
+  }, [messages, phase, tripId, itinerary, isModifying, _tripContext, sessionId]);
 
   const cancelConfirm = useCallback(() => {
     setPhase('collecting');
@@ -154,6 +157,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
     messages, phase, tripInfo, itinerary,
     isLoading, planStatus,
     isModifying, modifyStatus,
+    sessionId,
     sendMessage, cancelConfirm, confirmPlanning,
   };
 }

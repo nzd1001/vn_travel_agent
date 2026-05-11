@@ -10,17 +10,23 @@ from typing import Iterator
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
+from ai_travel_agent.api.auth import router as auth_router
+from ai_travel_agent.api.deps import get_optional_user
 from ai_travel_agent.api.models import ChatRequest, ChatResponse, ModifyPlanRequest, PlanRequest
 from ai_travel_agent.api.trip_store import trip_store
+from ai_travel_agent.db.database import init_db
+from ai_travel_agent.db.user_repo import get_user_by_id
 
 load_dotenv()
 
 #from ai_travel_agent.tracing import setup_tracing
 #setup_tracing()
+
+init_db()
 
 app = FastAPI(title="AI Travel Agent API")
 app.add_middleware(
@@ -29,6 +35,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(auth_router)
 
 
 @app.get("/api/health")
@@ -37,9 +44,38 @@ def health() -> dict:
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-def chat_endpoint(req: ChatRequest) -> ChatResponse:
+def chat_endpoint(
+    req: ChatRequest,
+    user_id: str | None = Depends(get_optional_user),
+) -> ChatResponse:
     from ai_travel_agent.api.chat_agent import chat
-    return chat(req.messages, req.itinerary)
+    from ai_travel_agent.api.preferences import format_user_profile
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.user_repo import create_session, save_message
+
+    session_id = req.session_id
+    user_profile: str | None = None
+
+    with SessionLocal() as db:
+        if user_id:
+            if not session_id:
+                sess = create_session(db, user_id=user_id)
+                session_id = sess.id
+            if req.messages and req.messages[-1].role == "user":
+                save_message(db, session_id=session_id, role="user", content=req.messages[-1].content)
+
+            user = get_user_by_id(db, user_id)
+            if user and user.preferences_json:
+                user_profile = format_user_profile(user.name, user.preferences_json)
+
+    response = chat(req.messages, req.itinerary, user_profile=user_profile)
+
+    if user_id and session_id:
+        with SessionLocal() as db:
+            save_message(db, session_id=session_id, role="assistant", content=response.message)
+
+    response.session_id = session_id
+    return response
 
 
 def _format_preferences(info) -> str:
@@ -55,7 +91,14 @@ def _format_preferences(info) -> str:
     return "\n".join(parts)
 
 
-def _run_planning(trip_id: str, destination: str, days: int, start_date: str, preferences: str) -> None:
+def _run_planning(
+    trip_id: str,
+    destination: str,
+    days: int,
+    start_date: str,
+    preferences: str,
+    user_id: str | None = None,
+) -> None:
     from ai_travel_agent.crew import AiTravelAgent
     trip_store.set_running(trip_id)
     try:
@@ -74,6 +117,26 @@ def _run_planning(trip_id: str, destination: str, days: int, start_date: str, pr
             "calendar_events": calendar_events,
             "ics_filename": ics_filename,
         })
+
+        if user_id:
+            from ai_travel_agent.api.preferences import extract_preferences_from_trip
+            from ai_travel_agent.db.database import SessionLocal
+            from ai_travel_agent.db.user_repo import get_recent_messages, update_preferences
+            try:
+                with SessionLocal() as db:
+                    past = get_recent_messages(db, user_id=user_id, limit=30)
+                    prefs = extract_preferences_from_trip(
+                        messages=past,
+                        destination=destination,
+                        budget=preferences,
+                        days=days,
+                        interests=preferences,
+                    )
+                    if prefs:
+                        update_preferences(db, user_id=user_id, prefs=prefs)
+            except Exception:
+                pass  # preference extraction is non-critical
+
     except Exception as exc:
         trip_store.set_error(trip_id, str(exc))
 
@@ -91,12 +154,15 @@ def _run_modification(trip_id: str, modify_id: str, modification: dict) -> None:
 
 
 @app.post("/api/plan/start")
-def start_planning(req: PlanRequest) -> dict:
+def start_planning(
+    req: PlanRequest,
+    user_id: str | None = Depends(get_optional_user),
+) -> dict:
     info = req.trip_info
     trip_store.add_job(req.trip_id, info.destination, str(info.days), info.start_date, _format_preferences(info))
     thread = threading.Thread(
         target=_run_planning,
-        args=(req.trip_id, info.destination, info.days, info.start_date, _format_preferences(info)),
+        args=(req.trip_id, info.destination, info.days, info.start_date, _format_preferences(info), user_id),
         daemon=True,
     )
     thread.start()

@@ -1,8 +1,15 @@
-export async function sendChatMessage(messages, itinerary = null) {
+import { getStoredToken } from '../hooks/useAuth';
+
+function authHeaders() {
+  const token = getStoredToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function sendChatMessage(messages, itinerary = null, sessionId = null) {
   const res = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, itinerary }),
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ messages, itinerary, session_id: sessionId }),
   });
   if (!res.ok) throw new Error(`Chat API error ${res.status}`);
   return res.json();
@@ -11,7 +18,7 @@ export async function sendChatMessage(messages, itinerary = null) {
 export async function startPlanning(tripId, tripInfo) {
   const res = await fetch('/api/plan/start', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ trip_id: tripId, trip_info: tripInfo }),
   });
   if (!res.ok) throw new Error(`Plan API error ${res.status}`);
@@ -54,16 +61,11 @@ export async function getPlacePhoto(name) {
 
 /**
  * Start a modification job for an existing plan.
- * @param {string} tripId
- * @param {string} currentItinerary
- * @param {{ what: string, details: string, day?: number }} modification
- * @param {string|null} tripContext
- * @returns {Promise<{ modify_id: string, status: string }>}
  */
 export async function startModification(tripId, currentItinerary, modification, tripContext = null) {
   const res = await fetch(`/api/plan/${tripId}/modify`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({
       current_itinerary: currentItinerary,
       modification,
@@ -76,10 +78,6 @@ export async function startModification(tripId, currentItinerary, modification, 
 
 /**
  * Subscribe to SSE modification events. Returns a cleanup function.
- * @param {string} tripId
- * @param {string} modifyId
- * @param {(event: object) => void} onEvent
- * @returns {() => void} cleanup
  */
 export function streamModification(tripId, modifyId, onEvent) {
   const es = new EventSource(`/api/plan/${tripId}/modify/${modifyId}/stream`);
