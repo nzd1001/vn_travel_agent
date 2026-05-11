@@ -6,8 +6,8 @@ import TripCard from '../components/TripCard';
 
 export default function HomePage() {
   const navigate = useNavigate();
-  const { trips, deleteTrip } = useTrips();
   const { isAuthenticated, user, logout } = useAuth();
+  const { trips, deleteTrip } = useTrips(user?.id ?? null);
 
   const startNewTrip = () => {
     if (!isAuthenticated) {

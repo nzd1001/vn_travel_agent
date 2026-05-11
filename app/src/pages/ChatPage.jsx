@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getConversation } from '../utils/storage';
+import { useAuth } from '../hooks/useAuth';
 import { useChat } from '../hooks/useChat';
 import { useTrips } from '../hooks/useTrips';
 import ChatMessage from '../components/ChatMessage';
@@ -10,10 +11,12 @@ import PlanView from '../components/PlanView';
 export default function ChatPage() {
   const { tripId } = useParams();
   const navigate = useNavigate();
-  const { addTrip, trips } = useTrips();
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const { addTrip, trips } = useTrips(userId);
   const messagesEndRef = useRef(null);
 
-  const saved = getConversation(tripId);
+  const saved = getConversation(userId, tripId);
   const initialMessages  = saved?.messages?.length ? saved.messages : null;
   const initialItinerary = saved?.itinerary ?? null;
   const initialPhase     = saved?.phase ?? null;
@@ -23,7 +26,7 @@ export default function ChatPage() {
     isLoading, planStatus,
     isModifying, modifyStatus,
     sendMessage, cancelConfirm, confirmPlanning,
-  } = useChat(tripId, initialMessages, initialItinerary, initialPhase);
+  } = useChat(tripId, initialMessages, initialItinerary, initialPhase, userId);
 
   const existingTrip = trips.find(t => t.id === tripId);
   const destination  = tripInfo?.destination ?? existingTrip?.destination;

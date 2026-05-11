@@ -7,7 +7,7 @@ const INITIAL_MSG = {
   content: "Xin chào! 👋 I'm **Hành Trình AI**, your Vietnamese travel assistant. I'm excited to help you plan an amazing trip!\n\nWhere would you like to go? 🌍",
 };
 
-export function useChat(tripId, initialMessages, initialItinerary, initialPhase) {
+export function useChat(tripId, initialMessages, initialItinerary, initialPhase, userId) {
   const [messages, setMessages] = useState(initialMessages ?? [INITIAL_MSG]);
   const [phase, setPhase] = useState(() => initialPhase ?? (initialMessages ? 'complete' : 'collecting'));
   const [tripInfo, setTripInfo] = useState(null);
@@ -46,7 +46,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
 
       const allMessages = [...newMessages, { role: 'assistant', content: response.message }];
       setMessages(allMessages);
-      saveConversation(tripId, { messages: allMessages, itinerary, phase });
+      saveConversation(userId, tripId, { messages: allMessages, itinerary, phase });
 
       if (response.ready_to_plan && response.trip_info) {
         setTripInfo(response.trip_info);
@@ -81,7 +81,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
                 + `. Check the plan panel to see the changes. 🎉`;
               const doneMessage = { role: 'assistant', content: doneMsg };
               setMessages(prev => [...prev, doneMessage]);
-              saveConversation(tripId, { messages: [...allMessages, doneMessage], itinerary: updatedItinerary ?? itinerary, phase: 'complete' });
+              saveConversation(userId, tripId, { messages: [...allMessages, doneMessage], itinerary: updatedItinerary ?? itinerary, phase: 'complete' });
             } else if (event.type === 'error') {
               setIsModifying(false);
               setModifyStatus('');
@@ -110,7 +110,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
     } finally {
       setIsLoading(false);
     }
-  }, [messages, phase, tripId, itinerary, isModifying, _tripContext, sessionId]);
+  }, [messages, phase, tripId, itinerary, isModifying, _tripContext, sessionId, userId]);
 
   const cancelConfirm = useCallback(() => {
     setPhase('collecting');
@@ -143,7 +143,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialPhase)
         const doneMsg = `Your **${tripInfo.days}-day itinerary** for **${tripInfo.destination}** is ready! 🎉\n\nSwitch to the **Itinerary Plan** tab to view it. You can also ask me any questions about your trip here!`;
         setMessages(prev => {
           const newMsgs = [...prev, { role: 'assistant', content: doneMsg }];
-          saveConversation(tripId, { messages: newMsgs, itinerary: event.itinerary, phase: 'complete' });
+          saveConversation(userId, tripId, { messages: newMsgs, itinerary: event.itinerary, phase: 'complete' });
           return newMsgs;
         });
       } else if (event.type === 'error') {
