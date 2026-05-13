@@ -143,11 +143,24 @@ def _run_planning(
     from ai_travel_agent.crew import AiTravelAgent
     trip_store.set_running(trip_id)
     try:
+        crew_preferences = preferences
+        if user_id:
+            from ai_travel_agent.api.preferences import format_user_profile
+            from ai_travel_agent.db.database import SessionLocal
+            try:
+                with SessionLocal() as db:
+                    user = get_user_by_id(db, user_id)
+                    if user and user.preferences_json:
+                        profile = format_user_profile(user.name, user.preferences_json)
+                        crew_preferences = f"{preferences}\n\nReturning traveler profile: {profile}"
+            except Exception:
+                pass
+
         AiTravelAgent().crew().kickoff(inputs={
             "destination": destination,
             "days": str(days),
             "start_date": start_date,
-            "preferences": preferences,
+            "preferences": crew_preferences,
         })
         json_path = Path("exports/travel_itinerary.json")
         itinerary_json = json.loads(json_path.read_text(encoding="utf-8"))
