@@ -81,6 +81,12 @@ export default function MapView({ itinerary, destination }) {
     map.addControl(new mapboxgl.NavigationControl(), 'top-right');
     mapRef.current = map;
 
+    map.on('styleimagemissing', (e) => {
+      // Goong tile style references sprite icons not in their sheet — add a
+      // transparent 1×1 placeholder so MapLibre stops logging warnings.
+      map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+    });
+
     map.on('load', async () => {
       if (!itinerary) return;
 

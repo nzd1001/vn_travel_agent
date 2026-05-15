@@ -11,7 +11,7 @@ research_hotels_task:
            checkin_date = {start_date}
            checkout_date = {start_date} + {days} days
            adults_number and room_number inferred from {preferences}
-           currency = "USD"
+           currency = "{currency}"
            order_by = "bayesian_review_score"
       3. Call Booking Hotel Details for the top 3 hotels from step 2.
 
@@ -19,8 +19,8 @@ research_hotels_task:
   expected_output: >
     A hotel research report for {destination} with 3-5 options, each including:
     - Hotel name, star rating, review score
-    - Nightly price in USD
-    - Total cost for {days} nights
+    - Nightly price in {currency}
+    - Total cost for {days} nights in {currency}
     - Distance to city center
     - Key amenities and highlights
     - Booking.com URL
@@ -59,7 +59,7 @@ research_restaurants_task:
     - Eatery name
     - Address or neighborhood (from Serper results)
     - Why it is recommended (popular, long-standing, local favorite, etc.)
-    - Estimated price per person (USD)
+    - Estimated price per person ({currency})
 
     ## Additional Restaurants (TripAdvisor)
     Up to 3 highly-rated restaurants from TripAdvisor not already covered above:
@@ -120,7 +120,7 @@ synthesize_research_task:
     A single structured research brief for {destination} in markdown, containing:
 
     ## Recommended Hotel
-    Name, nightly rate (USD), total for {days} nights, location, review score, URL.
+    Name, nightly rate ({currency}), total for {days} nights, location, review score, URL.
 
     ## Other Hotel Options
     Up to 2 alternatives with the same fields.
@@ -133,7 +133,7 @@ synthesize_research_task:
 
     ## Restaurants by Meal Type
     Sections: Breakfast, Lunch, Dinner. Each entry:
-    - Name, cuisine, price range per person (USD), neighborhood, must-try dish
+    - Name, cuisine, price range per person ({currency}), neighborhood, must-try dish
 
     ## Practical Info
     Transport options, safety tips, cultural notes, weather forecast (if available).
@@ -214,6 +214,15 @@ plan_itinerary_task:
       - Final cost summary: accommodation total + all daily totals = grand total.
       - Compare grand total to budget in {preferences}; if over budget, substitute
         expensive activities with free alternatives (parks, temples, markets).
+
+    LANGUAGE & CURRENCY — STRICT:
+      - Write ALL human-readable text (themes, descriptions, weather, notes) in {language}.
+        "vi" = Vietnamese. "en" = English.
+      - Use {currency} for every cost value in the JSON output.
+        VND format: "150.000 VND". USD format: "$8".
+      - Section time-of-day labels must match {language}:
+        vi: "Buổi sáng", "Buổi trưa", "Buổi chiều", "Buổi tối", "Buổi tối muộn"
+        en: "Morning", "Lunch", "Afternoon", "Dinner", "Evening"
   expected_output: >
     A valid JSON object (no markdown fences, no extra text) with this exact schema:
 
@@ -236,28 +245,28 @@ plan_itinerary_task:
                   "name": "Place or restaurant name",
                   "description": "Brief description",
                   "address": "Full street address",
-                  "cost": "Free | $X | $X-Y per person",
+                  "cost": "Free | X {currency} | X-Y {currency} per person",
                   "travel": "X min by taxi/walk/bus to next stop"
                 }
               ]
             }
           ],
-          "total_cost": "$X"
+          "total_cost": "X {currency}"
         }
       ],
       "accommodation": {
         "name": "Hotel name",
-        "price": "$X/night",
+        "price": "X {currency}/night",
         "address": "Full street address",
         "description": "Why chosen",
-        "total": "$X for N nights"
+        "total": "X {currency} for N nights"
       },
       "cost_summary": {
-        "accommodation_total": "$X",
-        "daily_totals": ["$X", "$Y"],
-        "grand_total": "$X",
-        "budget": "$X",
-        "notes": "Under/over budget by $X"
+        "accommodation_total": "X {currency}",
+        "daily_totals": ["X {currency}", "Y {currency}"],
+        "grand_total": "X {currency}",
+        "budget": "X {currency}",
+        "notes": "Under/over budget by X {currency}"
       }
     }
 

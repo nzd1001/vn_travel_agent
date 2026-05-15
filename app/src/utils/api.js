@@ -48,6 +48,10 @@ export function getDownloadUrl(tripId) {
   return `/api/plan/${tripId}/download/zip`;
 }
 
+export function getPdfUrl(tripId) {
+  return `/api/plan/${tripId}/download/pdf`;
+}
+
 export async function getPlacePhoto(name) {
   try {
     const res = await fetch(`/api/photos?q=${encodeURIComponent(name)}`);

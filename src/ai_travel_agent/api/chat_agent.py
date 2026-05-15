@@ -13,6 +13,13 @@ _SYSTEM_PROMPT = """\
 You are a friendly Vietnamese travel planning assistant named "Hành Trình AI".
 Your goal: gather all the trip details you need, then call `confirm_trip_ready`.
 
+LANGUAGE RULE (critical):
+- Detect the language the user is writing in.
+- If the user writes in Vietnamese → set language="vi", respond in Vietnamese.
+- If the user writes in English → set language="en", respond in English.
+- If the user mixes both languages → default to language="vi", respond in Vietnamese.
+- Always respond in the same language you detect. Never switch languages mid-conversation.
+
 Collect through natural conversation (ask 1-2 things at a time):
 1. Destination(s) — required
 2. Trip duration in days — required
@@ -48,8 +55,13 @@ _CONFIRM_TOOL = {
                 "interests": {"type": "string"},
                 "accommodation": {"type": "string"},
                 "special_requests": {"type": "string"},
+                "language": {
+                    "type": "string",
+                    "enum": ["vi", "en"],
+                    "description": "Detected language from user messages: 'vi' for Vietnamese, 'en' for English. Default 'vi' if mixed or unclear.",
+                },
             },
-            "required": ["destination", "days", "start_date", "budget"],
+            "required": ["destination", "days", "start_date", "budget", "language"],
         },
     },
 }
@@ -113,18 +125,31 @@ def chat(messages: List[Message], itinerary: Optional[str] = None, user_profile:
 
         if tool_call.function.name == "confirm_trip_ready":
             args = json.loads(tool_call.function.arguments)
-            trip_info = TripInfo(**args)
+            lang = args.get("language", "vi")
+            trip_info = TripInfo(**{k: v for k, v in args.items() if k in TripInfo.model_fields})
+            trip_info.language = lang
             days = args["days"]
             dest = args["destination"]
-            confirm_msg = (
-                f"I have everything I need! Here's your trip summary:\n\n"
-                f"📍 **Destination:** {dest}\n"
-                f"📅 **Duration:** {days} days starting {args['start_date']}\n"
-                f"💰 **Budget:** {args['budget']}\n"
-                + (f"👥 **Travelers:** {args.get('people')}\n" if args.get("people") else "")
-                + (f"🎯 **Interests:** {args.get('interests')}\n" if args.get("interests") else "")
-                + f"\nReady to create your detailed itinerary? Click **Start Planning** below!"
-            )
+            if lang == "en":
+                confirm_msg = (
+                    f"I have everything I need! Here's your trip summary:\n\n"
+                    f"📍 **Destination:** {dest}\n"
+                    f"📅 **Duration:** {days} days starting {args['start_date']}\n"
+                    f"💰 **Budget:** {args['budget']}\n"
+                    + (f"👥 **Travelers:** {args.get('people')}\n" if args.get("people") else "")
+                    + (f"🎯 **Interests:** {args.get('interests')}\n" if args.get("interests") else "")
+                    + f"\nReady to create your detailed itinerary? Click **Start Planning** below!"
+                )
+            else:
+                confirm_msg = (
+                    f"Tôi đã có đủ thông tin! Đây là tóm tắt chuyến đi của bạn:\n\n"
+                    f"📍 **Điểm đến:** {dest}\n"
+                    f"📅 **Thời gian:** {days} ngày bắt đầu từ {args['start_date']}\n"
+                    f"💰 **Ngân sách:** {args['budget']}\n"
+                    + (f"👥 **Số người:** {args.get('people')}\n" if args.get("people") else "")
+                    + (f"🎯 **Sở thích:** {args.get('interests')}\n" if args.get("interests") else "")
+                    + f"\nSẵn sàng tạo lịch trình chi tiết cho bạn? Nhấn **Bắt đầu lập kế hoạch** bên dưới!"
+                )
             return ChatResponse(message=confirm_msg, ready_to_plan=True, trip_info=trip_info)
 
         elif tool_call.function.name == "request_plan_modification":

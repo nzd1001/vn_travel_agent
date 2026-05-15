@@ -22,6 +22,7 @@ class TripInfo(BaseModel):
     interests: Optional[str] = None
     accommodation: Optional[str] = None
     special_requests: Optional[str] = None
+    language: str = "vi"  # "vi" = Vietnamese, "en" = English; detected from chat language
 
 
 class ModificationRequest(BaseModel):

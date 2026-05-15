@@ -21,7 +21,7 @@ hotel_researcher:
       2. Call Booking Search Hotels with dest_id and dest_type from step 1,
          checkin_date = {start_date}, checkout_date = start_date + {days} days,
          adults_number and room_number inferred from {preferences},
-         currency = "USD", order_by = "bayesian_review_score".
+         currency = "{currency}", order_by = "bayesian_review_score".
       3. Call Booking Hotel Details for the top 4 hotels from step 2.
       4. From those 4, recommend the 3 that best match the location preference
          in {preferences}. Explain why each matches (or doesn't) the preference.
@@ -194,6 +194,17 @@ itinerary_planner:
       - Final summary: accommodation total + all daily totals = grand total.
       - If running total approaches the stated budget, substitute expensive items
         with free or low-cost alternatives (parks, temples, markets).
+
+    LANGUAGE & CURRENCY — STRICT:
+      - Write ALL human-readable text in {language}
+        ("vi" = Vietnamese, "en" = English).
+        This includes themes, descriptions, weather notes, and cost notes.
+      - Use {currency} for every cost value.
+        VND: format as "X.000 VND" (e.g. "150.000 VND").
+        USD: format as "$X" (e.g. "$8").
+      - Section time-of-day labels must match {language}:
+        vi: "Buổi sáng | Buổi trưa | Buổi chiều | Buổi tối"
+        en: "Morning | Lunch | Afternoon | Dinner | Evening"
 
     Be efficient: call Goong only once per day for routing.
 

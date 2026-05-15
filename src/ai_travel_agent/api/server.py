@@ -12,7 +12,7 @@ import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from ai_travel_agent.api.auth import router as auth_router
 from ai_travel_agent.api.deps import get_optional_user
@@ -41,6 +41,7 @@ app.include_router(auth_router)
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok"}
+
 
 
 @app.post("/api/chat", response_model=ChatResponse)
@@ -78,8 +79,22 @@ def chat_endpoint(
     return response
 
 
+def _get_language(info) -> str:
+    return getattr(info, "language", "vi") or "vi"
+
+
+def _get_currency(info) -> str:
+    return "VND" if _get_language(info) == "vi" else "USD"
+
+
 def _format_preferences(info) -> str:
-    parts = [f"Budget: {info.budget}"]
+    lang = _get_language(info)
+    currency = _get_currency(info)
+    parts = [
+        f"Language: {lang}",
+        f"Currency: {currency}",
+        f"Budget: {info.budget}",
+    ]
     if info.people:
         parts.append(f"Number of travelers: {info.people}")
     if info.interests:
@@ -138,6 +153,8 @@ def _run_planning(
     days: int,
     start_date: str,
     preferences: str,
+    language: str = "vi",
+    currency: str = "VND",
     user_id: str | None = None,
 ) -> None:
     from ai_travel_agent.crew import AiTravelAgent
@@ -161,6 +178,8 @@ def _run_planning(
             "days": str(days),
             "start_date": start_date,
             "preferences": crew_preferences,
+            "language": language,
+            "currency": currency,
         })
         json_path = Path("exports/travel_itinerary.json")
         itinerary_json = json.loads(json_path.read_text(encoding="utf-8"))
@@ -225,7 +244,7 @@ def start_planning(
     trip_store.add_job(req.trip_id, info.destination, str(info.days), info.start_date, _format_preferences(info))
     thread = threading.Thread(
         target=_run_planning,
-        args=(req.trip_id, info.destination, info.days, info.start_date, _format_preferences(info), user_id),
+        args=(req.trip_id, info.destination, info.days, info.start_date, _format_preferences(info), _get_language(info), _get_currency(info), user_id),
         daemon=True,
     )
     thread.start()
@@ -258,10 +277,49 @@ def stream_planning(trip_id: str):
     )
 
 
+@app.get("/api/plan/{trip_id}/download/pdf")
+def download_pdf(trip_id: str):
+    try:
+        job = trip_store.get_job(trip_id)
+        itinerary_json = job.result.get("itinerary_json") if (job and job.result) else None
+        dest = job.destination if job else "trip"
+
+        # Fallback: server reloads (--reload) wipe the in-memory store.
+        # Always serve the last exported file so the button works after reload.
+        if not itinerary_json:
+            fallback = Path("exports/travel_itinerary.json")
+            if fallback.exists():
+                itinerary_json = json.loads(fallback.read_text(encoding="utf-8"))
+                dest = itinerary_json.get("destination", dest)
+            else:
+                raise HTTPException(status_code=404, detail="Plan not ready — generate a trip first")
+
+        from ai_travel_agent.api.pdf_generator import generate_pdf
+        pdf_bytes = generate_pdf(itinerary_json)
+        if not isinstance(pdf_bytes, (bytes, bytearray)):
+            raise TypeError(f"generate_pdf returned {type(pdf_bytes)}, expected bytes")
+
+        # HTTP headers must be Latin-1; strip diacritics from the filename
+        ascii_dest = str(dest).encode("ascii", errors="ignore").decode("ascii").replace(" ", "_") or "trip"
+        return Response(
+            content=bytes(pdf_bytes),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="itinerary_{ascii_dest}.pdf"'},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        import traceback as _tb
+        _tb.print_exc()
+        raise HTTPException(status_code=500, detail=f"PDF error: {exc}")
+
+
 @app.get("/api/plan/{trip_id}/download/zip")
 def download_zip(trip_id: str):
     job = trip_store.get_job(trip_id)
-    if not job or job.status != "complete" or not job.result:
+    # Fallback: exports/ files always exist even after server reload
+    exports_exist = any((Path("exports") / f).exists() for f in ("travel_itinerary.md", "calendar_events.txt"))
+    if (not job or job.status != "complete" or not job.result) and not exports_exist:
         raise HTTPException(status_code=404, detail="Plan not ready")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -269,14 +327,17 @@ def download_zip(trip_id: str):
             p = Path("exports") / filename
             if p.exists():
                 zf.write(p, filename)
-        ics_name = job.result.get("ics_filename", "")
+        ics_name = job.result.get("ics_filename", "") if (job and job.result) else ""
+        if not ics_name:
+            ics_files = sorted(Path("exports").glob("*.ics"), key=lambda p: p.stat().st_mtime)
+            ics_name = ics_files[-1].name if ics_files else ""
         if ics_name:
             p = Path("exports") / ics_name
             if p.exists():
                 zf.write(p, ics_name)
     buf.seek(0)
-    return StreamingResponse(
-        buf,
+    return Response(
+        content=buf.read(),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="travel_package.zip"'},
     )
@@ -289,6 +350,13 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
         raise HTTPException(status_code=404, detail="Plan not found or not complete")
 
     mod = req.modification
+    prefs = job.preferences or ""
+    lang = "vi"
+    for line in prefs.splitlines():
+        if line.startswith("Language:"):
+            lang = line.split(":", 1)[1].strip()
+            break
+    currency = "VND" if lang == "vi" else "USD"
     modification_inputs = {
         "what": mod.what,
         "details": mod.details,
@@ -299,7 +367,9 @@ def start_modification(trip_id: str, req: ModifyPlanRequest) -> dict:
         "destination": job.destination,
         "days": job.days,
         "start_date": job.start_date,
-        "preferences": job.preferences,
+        "preferences": prefs,
+        "language": lang,
+        "currency": currency,
     }
 
     modify_id = f"{trip_id}_mod_{uuid.uuid4().hex[:8]}"
