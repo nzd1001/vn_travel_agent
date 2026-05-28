@@ -87,6 +87,16 @@ export default function ItineraryView({ itinerary, itineraryJson, destination })
             {accommodation.description && (
               <div className="itin-hotel-card__desc">{accommodation.description}</div>
             )}
+            {accommodation.url && (
+              <a
+                href={accommodation.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="itin-hotel-card__link"
+              >
+                Book on Booking.com ↗
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -147,17 +157,28 @@ export default function ItineraryView({ itinerary, itineraryJson, destination })
   );
 }
 
+/** Returns true if the URL is an image/logo (CDN asset, not a bookable page) */
+function isLogoUrl(url) {
+  if (!url) return false;
+  return /\.(png|jpg|jpeg|svg|webp)(\?|$)/i.test(url) || /\/logo[s]?\//i.test(url);
+}
+
 function ActivityCard({ activity }) {
+  const logoUrl  = isLogoUrl(activity.url) ? activity.url : null;
+  const linkUrl  = !logoUrl && activity.url ? activity.url : null;
+
   const [imgUrl, setImgUrl] = useState(undefined); // undefined = loading, null = not found
   const isFree = /^free$/i.test((activity.cost ?? '').trim());
 
   useEffect(() => {
+    // Skip TripAdvisor photo fetch for flight cards — use logo instead
+    if (logoUrl) { setImgUrl(null); return; }
     let cancelled = false;
     getPlacePhoto(activity.name).then(url => {
       if (!cancelled) setImgUrl(url);
     });
     return () => { cancelled = true; };
-  }, [activity.name]);
+  }, [activity.name, logoUrl]);
 
   return (
     <div className="itin-card">
@@ -189,10 +210,30 @@ function ActivityCard({ activity }) {
               {activity.travel}
             </span>
           )}
+          {linkUrl && (
+            <a
+              href={linkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="itin-card__link"
+            >
+              View ↗
+            </a>
+          )}
         </div>
       </div>
-      {imgUrl === undefined && <div className="itin-card__img-placeholder" />}
-      {imgUrl && (
+      {/* Airline logo — shown instead of TripAdvisor photo for flight cards */}
+      {logoUrl && (
+        <img
+          className="itin-card__img itin-card__img--logo"
+          src={logoUrl}
+          alt={activity.name}
+          onError={e => { e.currentTarget.style.display = 'none'; }}
+        />
+      )}
+      {/* TripAdvisor photo for non-flight cards */}
+      {!logoUrl && imgUrl === undefined && <div className="itin-card__img-placeholder" />}
+      {!logoUrl && imgUrl && (
         <img
           className="itin-card__img"
           src={imgUrl}

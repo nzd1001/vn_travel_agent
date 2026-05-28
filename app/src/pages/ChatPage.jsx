@@ -7,27 +7,40 @@ import { useTrips } from '../hooks/useTrips';
 import ChatMessage from '../components/ChatMessage';
 import ChatInput from '../components/ChatInput';
 import PlanView from '../components/PlanView';
+import HITLCheckpoint from '../components/HITLCheckpoint';
+import ModifyCheckpoint from '../components/ModifyCheckpoint';
+
+const PHASE_STATUS = {
+  researching_r1: { icon: '🔍', text: 'Discovering options…' },
+  planning:        { icon: '✈️',  text: 'Building your itinerary…' },
+};
 
 export default function ChatPage() {
   const { tripId } = useParams();
-  const navigate = useNavigate();
-  const { user } = useAuth();
-  const userId = user?.id ?? null;
+  const navigate   = useNavigate();
+  const { user }   = useAuth();
+  const userId     = user?.id ?? null;
   const { addTrip, trips } = useTrips(userId);
   const messagesEndRef = useRef(null);
 
-  const saved = getConversation(userId, tripId);
-  const initialMessages      = saved?.messages?.length ? saved.messages : null;
-  const initialItinerary     = saved?.itinerary ?? null;
-  const initialItineraryJson = saved?.itinerary_json ?? null;
-  const initialPhase         = saved?.phase ?? null;
+  const saved                  = getConversation(userId, tripId);
+  const initialMessages        = saved?.messages?.length ? saved.messages : null;
+  const initialItinerary       = saved?.itinerary ?? null;
+  const initialItJson          = saved?.itinerary_json ?? null;
+  const initialPhase           = saved?.phase ?? null;
+  const initialCheckpoint      = saved?.checkpointData ?? null;
+  const initialSessionId       = saved?.sessionId ?? null;
+  const initialOrchestratedId  = saved?.orchestratedTripId ?? null;
 
   const {
     messages, phase, tripInfo, itinerary, itineraryJson,
     isLoading, planStatus,
     isModifying, modifyStatus,
-    sendMessage, cancelConfirm, confirmPlanning,
-  } = useChat(tripId, initialMessages, initialItinerary, initialItineraryJson, initialPhase, userId);
+    checkpointData, isSubmittingPrefs,
+    modifyCheckpointData, isSubmittingModifyPick,
+    sendMessage, cancelConfirm, confirmPlanning, confirmPreferences,
+    confirmModifyOption, cancelModifyCheckpoint,
+  } = useChat(tripId, initialMessages, initialItinerary, initialItJson, initialPhase, userId, initialCheckpoint, initialSessionId, initialOrchestratedId);
 
   const existingTrip = trips.find(t => t.id === tripId);
   const destination  = tripInfo?.destination ?? existingTrip?.destination;
@@ -41,13 +54,16 @@ export default function ChatPage() {
   useEffect(() => {
     if (phase === 'complete' && tripInfo && !savedTripRef.current) {
       savedTripRef.current = true;
-      addTrip({ id: tripId, destination: tripInfo.destination, days: tripInfo.days, createdAt: new Date().toISOString() });
+      addTrip({ id: tripId, destination: tripInfo.destination, days: tripInfo.days, originCity: tripInfo.origin_city ?? null, createdAt: new Date().toISOString() });
     }
   }, [phase, tripInfo, tripId, addTrip]);
 
-  /* Layout: split when planning or complete */
-  const isSplit = phase === 'planning' || phase === 'complete';
-  const canChat = phase === 'collecting' || phase === 'complete';
+  const isSplit  = phase === 'planning' || phase === 'complete';
+  const isHitl   = phase === 'hitl';
+  const isSearching = phase === 'researching_r1' || phase === 'planning';
+  const canChat  = phase === 'collecting' || phase === 'complete';
+
+  const phaseInfo = PHASE_STATUS[phase] ?? null;
 
   return (
     <div className="chat-page">
@@ -61,22 +77,61 @@ export default function ChatPage() {
           </span>
         )}
         <span className="nav-spacer" />
-        {phase === 'planning' && <span className="planning-badge">Planning</span>}
+        {isSearching && phaseInfo && (
+          <span className="planning-badge">{phaseInfo.icon} {phaseInfo.text}</span>
+        )}
+        {phase === 'hitl' && (
+          <span className="planning-badge">🎯 Choose your preferences</span>
+        )}
       </nav>
 
-      {/* ── Body: single column → split panel ── */}
+      {/* ── Body ── */}
       <div className={`chat-body${isSplit ? ' chat-body--split' : ''}`}>
 
-        {/* Chat panel — always visible */}
+        {/* Chat panel */}
         <div className="chat-panel">
-          <div className="messages-list">
-            {messages.map((msg, i) => (
-              <ChatMessage key={i} message={msg} />
-            ))}
-            {isLoading && <ChatMessage message={{ role: 'assistant', content: '' }} isTyping />}
-            <div ref={messagesEndRef} />
-          </div>
+          {/* Messages — always shown (hidden behind HITL overlay) */}
+          {!isHitl && (
+            <div className="messages-list">
+              {messages.map((msg, i) => (
+                <ChatMessage key={i} message={msg} />
+              ))}
+              {isLoading && <ChatMessage message={{ role: 'assistant', content: '' }} isTyping />}
 
+              {/* Modification mini-checkpoint — inline in message stream */}
+              {modifyCheckpointData && (
+                <ModifyCheckpoint
+                  checkpointData={modifyCheckpointData}
+                  onConfirm={confirmModifyOption}
+                  onCancel={cancelModifyCheckpoint}
+                  isSubmitting={isSubmittingModifyPick}
+                />
+              )}
+
+              {/* Searching progress indicator */}
+              {isSearching && planStatus && (
+                <div className="status-indicator">
+                  <span className="status-indicator__dot" />
+                  {planStatus}
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+
+          {/* HITL checkpoint — replaces message list */}
+          {isHitl && (
+            <div className="messages-list" style={{ padding: 0 }}>
+              <HITLCheckpoint
+                discoveryResult={checkpointData ?? {}}
+                onSubmit={confirmPreferences}
+                isSubmitting={isSubmittingPrefs}
+              />
+            </div>
+          )}
+
+          {/* Confirm bar */}
           {phase === 'confirming' && (
             <div className="confirm-bar">
               <p>Ready to create your itinerary?</p>

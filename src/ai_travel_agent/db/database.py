@@ -1,15 +1,21 @@
 import os
-from pathlib import Path
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from dotenv import load_dotenv
 
-# Anchor DB path to the project root (two levels above this file: db/ → api or db/ → src/...)
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]  # …/src/ai_travel_agent/db/database.py → project root
-_DEFAULT_DB = f"sqlite:///{_PROJECT_ROOT / 'data' / 'travel_agent.db'}"
+load_dotenv()
 
-_DB_URL = os.getenv("DATABASE_URL", _DEFAULT_DB)
+_DB_URL = os.getenv("DATABASE_URL")
+if not _DB_URL:
+    raise RuntimeError("DATABASE_URL environment variable not set")
 
-engine = create_engine(_DB_URL, connect_args={"check_same_thread": False})
+# Supabase/Postgres engine — no SQLite args needed
+engine = create_engine(
+    _DB_URL,
+    pool_pre_ping=True,       # detect stale connections
+    pool_size=5,
+    max_overflow=10,
+)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -19,16 +25,55 @@ class Base(DeclarativeBase):
 
 def init_db() -> None:
     from ai_travel_agent.db import models  # noqa: F401 — registers models with Base
-    from sqlalchemy import inspect as sa_inspect
-
-    db_path = Path(_DB_URL.replace("sqlite:///", ""))
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    inspector = sa_inspect(engine)
-    if inspector.has_table("users"):
-        existing_cols = {c["name"] for c in inspector.get_columns("users")}
-        expected_cols = {"id", "email", "name", "password_hash", "avatar_url", "preferences_json", "created_at", "updated_at"}
-        if not expected_cols.issubset(existing_cols):
-            Base.metadata.drop_all(engine)
-
     Base.metadata.create_all(engine)
+    _create_memory_tables()
+
+
+def _create_memory_tables() -> None:
+    """Create user memory tables not managed by ORM."""
+    with engine.connect() as conn:
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS trips (
+                id          TEXT PRIMARY KEY,
+                user_id     TEXT,
+                destination TEXT NOT NULL,
+                days        INTEGER,
+                start_date  TEXT,
+                budget      TEXT,
+                itinerary_json  JSONB,
+                itinerary_md    TEXT,
+                created_at  TIMESTAMPTZ DEFAULT NOW()
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS trip_embeddings (
+                id          TEXT PRIMARY KEY,
+                trip_id     TEXT REFERENCES trips(id) ON DELETE CASCADE,
+                user_id     TEXT,
+                text_chunk  TEXT NOT NULL,
+                embedding   VECTOR(1536),
+                created_at  TIMESTAMPTZ DEFAULT NOW()
+            )
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_trip_embeddings_user
+                ON trip_embeddings (user_id)
+        """))
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS place_interactions (
+                id          TEXT PRIMARY KEY,
+                user_id     TEXT NOT NULL,
+                trip_id     TEXT,
+                destination TEXT,
+                place_name  TEXT NOT NULL,
+                place_type  TEXT,
+                reaction    TEXT NOT NULL,
+                notes       TEXT,
+                created_at  TIMESTAMPTZ DEFAULT NOW()
+            )
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_place_interactions_user
+                ON place_interactions (user_id)
+        """))
+        conn.commit()

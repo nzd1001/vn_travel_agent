@@ -274,6 +274,18 @@
 }
 .itin-card__img--loaded { opacity: 1; }
 
+/* Airline logo variant — smaller, contained, visible immediately */
+.itin-card__img--logo {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  opacity: 1;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px;
+}
+
 .itin-card__img-placeholder {
   width: 88px;
   height: 88px;
@@ -313,6 +325,27 @@
 .itin-hotel-card__meta { font-size: 0.8rem; color: var(--accent); display: flex; gap: 6px; flex-wrap: wrap; }
 .itin-hotel-card__addr { font-size: 0.78rem; color: var(--text-muted); }
 .itin-hotel-card__desc { font-size: 0.78rem; color: var(--text-secondary); line-height: 1.4; }
+
+/* ── Links ── */
+.itin-card__link {
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  text-decoration: none;
+  transition: color var(--t);
+  white-space: nowrap;
+}
+.itin-card__link:hover { color: var(--gold); }
+
+.itin-hotel-card__link {
+  font-size: 0.78rem;
+  color: var(--gold);
+  text-decoration: none;
+  font-weight: 500;
+  transition: opacity var(--t);
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.itin-hotel-card__link:hover { opacity: 0.8; }
 
 /* ── Fallback (raw markdown) ── */
 .itin-fallback { padding: 32px 36px; }

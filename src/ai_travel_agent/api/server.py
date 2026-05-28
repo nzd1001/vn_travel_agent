@@ -17,6 +17,8 @@ from fastapi.responses import Response, StreamingResponse
 from ai_travel_agent.api.auth import router as auth_router
 from ai_travel_agent.api.deps import get_optional_user
 from ai_travel_agent.api.models import ChatRequest, ChatResponse, ModifyPlanRequest, PlanRequest
+from ai_travel_agent.api.orchestrator import orchestrator
+from ai_travel_agent.api.orchestrator_models import OrchestratePreferencesRequest, OrchestrateStartRequest
 from ai_travel_agent.api.trip_store import trip_store
 from ai_travel_agent.db.database import init_db
 from ai_travel_agent.db.user_repo import get_user_by_id
@@ -50,33 +52,105 @@ def chat_endpoint(
     user_id: str | None = Depends(get_optional_user),
 ) -> ChatResponse:
     from ai_travel_agent.api.chat_agent import chat
-    from ai_travel_agent.api.preferences import format_user_profile
     from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.user_memory import UserMemoryStore
     from ai_travel_agent.db.user_repo import create_session, save_message
 
     session_id = req.session_id
     user_profile: str | None = None
+    inferred_profile: dict | None = None
+    messages = list(req.messages)
+    memory = UserMemoryStore()
 
     with SessionLocal() as db:
         if user_id:
             if not session_id:
                 sess = create_session(db, user_id=user_id)
                 session_id = sess.id
-            if req.messages and req.messages[-1].role == "user":
-                save_message(db, session_id=session_id, role="user", content=req.messages[-1].content)
 
-            user = get_user_by_id(db, user_id)
-            if user and user.preferences_json:
-                user_profile = format_user_profile(user.name, user.preferences_json)
+            # Resume session: if frontend sends empty messages, load from DB
+            if not messages and session_id:
+                db_msgs = memory.get_session_messages(db, session_id)
+                messages = [type(req.messages[0])(role=m["role"], content=m["content"]) for m in db_msgs] if db_msgs else messages
 
-    response = chat(req.messages, req.itinerary, user_profile=user_profile)
+            if messages and messages[-1].role == "user":
+                save_message(db, session_id=session_id, role="user", content=messages[-1].content)
+
+            # Enriched user context replaces bare format_user_profile
+            ctx = memory.get_user_context(db, user_id)
+            user_profile = memory.format_context_for_prompt(ctx)
+            inferred_profile = ctx.get("inferred_profile") or None
+
+            # Load agent traces for post-plan explainability
+            if req.trip_id:
+                try:
+                    from ai_travel_agent.db.agent_trace_repo import get_traces_for_job
+                    traces = get_traces_for_job(db, req.trip_id)
+                    if traces:
+                        trace_lines = []
+                        for t in traces:
+                            agent = t.get("agent") or t.get("agent_name", "agent")
+                            reasoning = t.get("reasoning") or ""
+                            selected = t.get("selected")
+                            if reasoning or selected:
+                                trace_lines.append(f"- {agent}: {reasoning or str(selected)[:120]}")
+                        if trace_lines:
+                            traces_str = "\n".join(trace_lines)
+                            user_profile = (user_profile or "") + f"\n\n## Agent Research Notes\n{traces_str}"
+                except Exception:
+                    pass
+
+    from ai_travel_agent.api.models import Message as MsgModel
+    msg_objs = [MsgModel(role=m.role, content=m.content) if hasattr(m, "role") else MsgModel(**m) for m in messages]
+    response = chat(msg_objs, req.itinerary, user_profile=user_profile, inferred_profile=inferred_profile)
 
     if user_id and session_id:
         with SessionLocal() as db:
             save_message(db, session_id=session_id, role="assistant", content=response.message)
 
+    # When user confirms trip ready, update stated preferences from correction conversation
+    if response.ready_to_plan and user_id and inferred_profile:
+        import threading
+        recent_msgs = [{"role": m.role, "content": m.content} for m in msg_objs]
+
+        def _update_stated():
+            try:
+                from ai_travel_agent.api.preferences import reconcile_profile, update_stated_from_conversation
+                from ai_travel_agent.db.database import SessionLocal as _SL
+                from ai_travel_agent.db.user_repo import get_inferred_profile, upsert_inferred_profile
+                stated = update_stated_from_conversation(recent_msgs, inferred_profile)
+                if stated.get("additions") or stated.get("removals"):
+                    with _SL() as db:
+                        current = get_inferred_profile(db, user_id=user_id)
+                        behavioral = current.get("behavioral", {})
+                        resolved = reconcile_profile(behavioral, stated)
+                        profile = {**current, "stated": stated, "resolved": resolved}
+                        upsert_inferred_profile(db, user_id=user_id, profile=profile)
+            except Exception:
+                pass
+
+        threading.Thread(target=_update_stated, daemon=True).start()
+
     response.session_id = session_id
     return response
+
+
+@app.get("/api/sessions/{session_id}")
+def get_session(session_id: str) -> dict:
+    """
+    Return messages and last known trip state for a session.
+    Frontend calls on mount to restore state after page reload.
+    """
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.user_memory import UserMemoryStore
+
+    memory = UserMemoryStore()
+    with SessionLocal() as db:
+        messages = memory.get_session_messages(db, session_id)
+
+    # Look up most recent completed job for this user (trip_id stored in localStorage on frontend)
+    # Return messages; trip state fetched separately via /api/orchestrate/{trip_id}/stream or job lookup
+    return {"session_id": session_id, "messages": messages}
 
 
 def _get_language(info) -> str:
@@ -412,6 +486,207 @@ def stream_modification(trip_id: str, modify_id: str):
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
+
+@app.get("/api/orchestrate/{trip_id}/modify/{modify_id}/stream")
+def orchestrate_stream_modification(trip_id: str, modify_id: str):
+    """SSE stream for orchestrated modification — delegates to trip_store polling."""
+    def generator() -> Iterator[str]:
+        mod = trip_store.get_modification(modify_id)
+        if not mod:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Modification not found'})}\n\n"
+            return
+        if mod.trip_id != trip_id:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Modification does not belong to this trip'})}\n\n"
+            return
+        yield f"data: {json.dumps({'type': 'status', 'message': 'Updating your itinerary...'})}\n\n"
+        while True:
+            time.sleep(3)
+            mod = trip_store.get_modification(modify_id)
+            if mod and mod.status == "complete" and mod.updated_itinerary_json:
+                yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': mod.updated_itinerary_json, 'itinerary': mod.updated_itinerary})}\n\n"
+                return
+            if mod and mod.status == "error":
+                yield f"data: {json.dumps({'type': 'error', 'message': mod.error})}\n\n"
+                return
+            yield f"data: {json.dumps({'type': 'heartbeat'})}\n\n"
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ── ORCHESTRATOR ENDPOINTS ──────────────────────────────────────────────────
+
+@app.post("/api/orchestrate/start")
+def orchestrate_start(
+    req: OrchestrateStartRequest,
+    user_id: str | None = Depends(get_optional_user),
+) -> dict:
+    """Kick off discovery phase. Returns trip_id for polling."""
+    trip_id = orchestrator.start(req.task_packet, user_id=user_id, session_id=req.session_id)
+    # Return the server-generated trip_id (ignores req.trip_id — server owns IDs)
+    return {"trip_id": trip_id, "status": "discovery"}
+
+
+@app.get("/api/orchestrate/{trip_id}/stream")
+def orchestrate_stream(trip_id: str):
+    """SSE stream for orchestrated planning lifecycle.
+
+    Events emitted:
+      status         — status string updates
+      discovery_complete — discovery_result JSON for HITL cards
+      complete       — final itinerary_json + itinerary markdown
+      error          — error message
+    """
+    def generator() -> Iterator[str]:
+        job = orchestrator.get_job(trip_id)
+        if not job:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Trip not found'})}\n\n"
+            return
+
+        yield f"data: {json.dumps({'type': 'status', 'message': job['status']})}\n\n"
+
+        status = job["status"]
+        if status == "hitl_wait":
+            discovery = job.get("discovery_result") or {}
+            yield f"data: {json.dumps({'type': 'hitl_checkpoint', 'discovery_result': discovery})}\n\n"
+            return  # close connection; frontend re-opens after preferences submitted
+        elif status == "complete" and job.get("result"):
+            yield f"data: {json.dumps({'type': 'complete', **job['result']})}\n\n"
+            return
+        elif status == "error":
+            yield f"data: {json.dumps({'type': 'error', 'message': job.get('error', 'Unknown error')})}\n\n"
+            return
+
+        last_status = status
+        while True:
+            time.sleep(3)
+            job = orchestrator.get_job(trip_id)
+            if not job:
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Job disappeared'})}\n\n"
+                return
+
+            status = job["status"]
+
+            if status != last_status:
+                last_status = status
+                yield f"data: {json.dumps({'type': 'status', 'message': status})}\n\n"
+
+            if status == "hitl_wait":
+                discovery = job.get("discovery_result") or {}
+                yield f"data: {json.dumps({'type': 'hitl_checkpoint', 'discovery_result': discovery})}\n\n"
+                return  # close connection; frontend re-opens after preferences submitted
+
+            elif status == "complete" and job.get("result"):
+                yield f"data: {json.dumps({'type': 'complete', **job['result']})}\n\n"
+                return
+
+            elif status == "error":
+                yield f"data: {json.dumps({'type': 'error', 'message': job.get('error', 'Unknown error')})}\n\n"
+                return
+
+            else:
+                yield f"data: {json.dumps({'type': 'heartbeat'})}\n\n"
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/orchestrate/{trip_id}/preferences")
+def orchestrate_preferences(
+    trip_id: str,
+    req: OrchestratePreferencesRequest,
+    _user_id: str | None = Depends(get_optional_user),
+) -> dict:
+    """Submit HITL preference packet — unblocks targeted planning."""
+    try:
+        orchestrator.submit_preferences(trip_id, req.preference_packet)
+        return {"trip_id": trip_id, "status": "planning"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/orchestrate/{trip_id}/status")
+def orchestrate_status(trip_id: str) -> dict:
+    """REST status poll — frontend uses this to fetch discovery_result after hitl_wait signal."""
+    job = orchestrator.get_job(trip_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    resp: dict = {"trip_id": trip_id, "status": job["status"]}
+    if job["status"] == "hitl_wait":
+        resp["discovery_result"] = job.get("discovery_result") or {}
+    elif job["status"] == "complete" and job.get("result"):
+        resp["result"] = job["result"]
+    elif job["status"] == "error":
+        resp["error"] = job.get("error", "Unknown error")
+    return resp
+
+
+@app.get("/api/orchestrate/{trip_id}/traces")
+def get_agent_traces(trip_id: str) -> dict:
+    """Return all agent traces for a trip — used by chat explainability."""
+    from ai_travel_agent.db.agent_trace_repo import get_traces_for_job
+    from ai_travel_agent.db.database import SessionLocal
+    with SessionLocal() as db:
+        traces = get_traces_for_job(db, trip_id)
+    return {"trip_id": trip_id, "traces": traces}
+
+
+@app.post("/api/orchestrate/{trip_id}/modify")
+def orchestrate_modify(trip_id: str, req: ModifyPlanRequest) -> dict:
+    """Same modification mini-crew, but job state lives in plan_jobs DB."""
+    job = orchestrator.get_job(trip_id)
+    if not job or job["status"] != "complete":
+        raise HTTPException(status_code=404, detail="Plan not found or not complete")
+
+    task_packet = job.get("task_packet") or {}
+    lang = task_packet.get("language", "vi")
+    currency = "VND" if lang == "vi" else "USD"
+
+    modification_inputs = {
+        "what": req.modification.what,
+        "details": req.modification.details,
+        "day": str(req.modification.day) if req.modification.day else "",
+        "trip_context": req.trip_context or "",
+        "current_itinerary_json": req.current_itinerary_json,
+        "destination": job["destination"],
+        "days": str(job["days"]),
+        "start_date": job["start_date"] or "",
+        "preferences": task_packet.get("budget", ""),
+        "language": lang,
+        "currency": currency,
+    }
+
+    modify_id = f"{trip_id}_mod_{uuid.uuid4().hex[:8]}"
+    trip_store.add_modification(modify_id, trip_id)
+
+    def _run_mod() -> None:
+        from ai_travel_agent.crew import AiTravelAgent
+        trip_store.set_modification_running(modify_id)
+        try:
+            result = AiTravelAgent().modification_crew(modification_inputs).kickoff(
+                inputs=modification_inputs
+            )
+            if hasattr(result, 'pydantic') and result.pydantic:
+                updated_json = result.pydantic.model_dump()
+            else:
+                updated_json = json.loads(str(result))
+            updated_md = itinerary_json_to_markdown(updated_json)
+            trip_store.set_modification_result(modify_id, updated_json, updated_md)
+            orchestrator.update_result_after_modification(trip_id, updated_json, updated_md)
+        except Exception as exc:
+            trip_store.set_modification_error(modify_id, str(exc))
+
+    threading.Thread(target=_run_mod, daemon=True).start()
+    return {"modify_id": modify_id, "status": "started"}
+
+
+# ── PHOTO CACHE ──────────────────────────────────────────────────────────────
 
 _photo_cache: dict[str, str | None] = {}
 

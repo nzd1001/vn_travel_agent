@@ -2,6 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+This repository is a master thesis of a DSAI student
 ## Commands
 
 ```bash
@@ -41,7 +42,7 @@ python test_agoda_api.py
 Required in `.env`:
 
 | Variable | Purpose |
-|---|---|
+| --- | --- |
 | `OPENAI_API_KEY` | GPT-4o (LLM for all agents and chat assistant) |
 | `SERPER_API_KEY` | Google search via Serper (optional — crew degrades gracefully if missing/invalid) |
 | `OPENWEATHER_KEY` | OpenWeather Assistant API for weather-aware planning |
@@ -67,29 +68,63 @@ Serves the React frontend at `http://localhost:8000`. Key modules:
 
 - **`server.py`** — FastAPI app with CORS for `localhost:3001`. Calls `init_db()` on startup. Endpoints:
   - `GET /api/health` — liveness check
-  - `POST /api/chat` — conversational assistant (`chat_agent.py`). Accepts optional `session_id` and `itinerary`. Persists messages to DB for logged-in users. Returns `ready_to_plan`, `trip_info`, and optionally `modification_requested` + `modification_request`.
-  - `POST /api/plan/start` — kicks off CrewAI pipeline in a background thread; returns `trip_id`
-  - `GET /api/plan/{trip_id}/stream` — SSE stream polling job status (heartbeat every 3s, emits `complete`/`error`)
+  - `POST /api/chat` — conversational assistant (`chat_agent.py`). Accepts optional `session_id`, `itinerary`, and `trip_id`. Persists messages to DB for logged-in users. Loads enriched user context via `UserMemoryStore`. Injects agent traces into chat context if `trip_id` provided. Returns `ready_to_plan`, `trip_info`, and optionally `modification_requested` + `modification_request`.
+  - `GET /api/sessions/{session_id}` — returns messages for a session (for state restore on reload)
+  - `POST /api/plan/start` — kicks off legacy CrewAI pipeline in a background thread; returns `trip_id`
+  - `GET /api/plan/{trip_id}/stream` — SSE stream polling legacy job status (heartbeat every 3s, emits `complete`/`error`)
   - `POST /api/plan/{trip_id}/modify` — starts a modification mini-crew in a background thread; returns `modify_id`
   - `GET /api/plan/{trip_id}/modify/{modify_id}/stream` — SSE stream for modification status; emits `complete` with updated `itinerary_json` and `itinerary`
   - `GET /api/plan/{trip_id}/download/zip` — returns ZIP of `travel_itinerary.md`, `calendar_events.txt`, and `.ics`
+  - `GET /api/plan/{trip_id}/download/pdf` — returns PDF of the itinerary via `pdf_generator.py`
   - `GET /api/photos?q=<place>` — fetches a TripAdvisor photo URL for a place name; in-process cache
+  - **Orchestrator endpoints** (new two-phase flow):
+    - `POST /api/orchestrate/start` — starts discovery phase via `TravelOrchestrator`; returns server-assigned `trip_id`
+    - `GET /api/orchestrate/{trip_id}/stream` — SSE stream; emits `status`, `hitl_checkpoint` (with `discovery_result`), `complete`, or `error`
+    - `POST /api/orchestrate/{trip_id}/preferences` — submits HITL `PreferencePacket`; unblocks targeted planning
+    - `GET /api/orchestrate/{trip_id}/status` — REST poll; returns job status + `discovery_result` / `result` / `error`
+    - `GET /api/orchestrate/{trip_id}/traces` — returns all agent traces for the trip
+    - `POST /api/orchestrate/{trip_id}/modify` — starts modification mini-crew; updates result in `plan_jobs` DB
+    - `GET /api/orchestrate/{trip_id}/modify/{modify_id}/stream` — SSE stream for orchestrated modification
 - **`auth.py`** — JWT auth router (prefix `/api/auth`). Endpoints: `POST /register`, `POST /login`, `GET /me`. Uses HS256 JWTs (30-day expiry). Passwords hashed via `user_repo`.
 - **`deps.py`** — `get_optional_user` FastAPI dependency: extracts user ID from Bearer token if present, returns `None` for unauthenticated requests.
 - **`chat_agent.py`** — GPT-4o chat assistant named "Hành Trình AI". Uses OpenAI function-calling tools (`confirm_trip_ready`, `request_modification`) to signal when to plan or when user wants to modify the itinerary. Returns `ready_to_plan=True`/`modification_requested=True` with structured request objects.
-- **`models.py`** — Pydantic models: `Message`, `ChatRequest`, `ChatResponse`, `TripInfo` (destination, days, start_date, budget, people, interests, accommodation, special_requests), `ModificationRequest` (what, details, day), `ModifyPlanRequest`, `PlanRequest`
+- **`models.py`** — Pydantic models: `Message`, `ChatRequest` (now includes `trip_id`), `ChatResponse`, `TripInfo`, `ModificationRequest`, `ModifyPlanRequest`, `PlanRequest`
+- **`orchestrator.py`** — `TravelOrchestrator` class (singleton `orchestrator`). Owns full trip lifecycle: `start()` kicks off discovery crew in background thread; `submit_preferences()` accepts HITL `PreferencePacket` and kicks off targeted planning; `get_job()` reads from `plan_jobs` DB. No in-memory state — all state in Postgres. Writes agent traces post-crew. Reads/writes DKB cache per destination. Calls `UserMemoryStore.save_trip()` and `save_place_interactions()` after planning.
+- **`orchestrator_models.py`** — Pydantic models for orchestrator layer: `TaskPacket` (destination, days, start_date, budget, people, interests, accommodation, special_requests, language), `HitlCard` (id, type, name, description, price, rating, area, tags, duration_hours, season_note, url), `DiscoveryResult` (hotels, activities, attractions, restaurant_brief), `PreferenceEntry` (id, name, preference, notes), `PreferencePacket` (hotels, activities, attractions, general_notes — has `to_prompt_str()`), `OrchestrateStartRequest`, `OrchestratePreferencesRequest`
 - **`itinerary_schema.py`** — Pydantic schema for structured itinerary JSON: `ItineraryJSON`, `Day`, `Section`, `Activity`, `Accommodation`, `CostSummary`. Used as `output_pydantic` on the planner task and for modification output validation.
 - **`itinerary_utils.py`** — `extract_day_section(itinerary, day)` helper: extracts a single `## Day N` block from markdown by regex.
 - **`preferences.py`** — `format_user_profile()` builds a profile string injected into chat context. `extract_preferences_from_trip()` calls GPT-4o after planning to extract and persist user preferences from the conversation.
-- **`trip_store.py`** — Thread-safe in-memory store (`TripStore`) tracking `PlanJob` (`pending` → `running` → `complete`/`error`) and `ModificationJob`. `PlanJob` stores destination, days, start_date, and preferences for use in modification inputs. `update_itinerary()` patches a completed job's result after modification.
+- **`trip_store.py`** — Thread-safe in-memory store (`TripStore`) for legacy `/api/plan/*` endpoints. Still used by modification jobs (both legacy and orchestrated paths share `trip_store` for modification state).
 
 ### Database (`src/ai_travel_agent/db/`)
 
-SQLite via SQLAlchemy. DB file: `data/travel_agent.db` (auto-created). Override with `DATABASE_URL`.
+SQLite via SQLAlchemy (dev). Supabase Postgres target (production). DB file: `data/travel_agent.db` (auto-created). Override with `DATABASE_URL`.
 
-- **`database.py`** — `engine`, `SessionLocal`, `Base`, `init_db()`. `init_db()` drops and recreates tables if the schema is stale (column set mismatch on `users`).
-- **`models.py`** — `User` (id, email, name, password_hash, avatar_url, preferences_json, created_at, updated_at), `ChatSession` (id, user_id, created_at), `ChatMessage` (id, session_id, role, content, created_at).
+#### SQLAlchemy ORM models (`models.py`)
+
+- **`User`** (id, email, name, password_hash, avatar_url, preferences_json, created_at, updated_at)
+- **`ChatSession`** (id, user_id, created_at)
+- **`ChatMessage`** (id, session_id, role, content, created_at)
+
+#### Raw-SQL tables (Supabase migrations — not in ORM models)
+
+- **`plan_jobs`** — orchestrator job state: id, user_id, destination, days, start_date, task_packet_json, preference_packet_json, discovery_result_json, result_json, status (`pending`→`research_r1`→`hitl_wait`→`planning`→`complete`/`error`), error, created_at, updated_at
+- **`agent_traces`** — per-agent decision log: id, job_id, agent_name, options_considered (jsonb), filtered_out (jsonb), selected (jsonb), reasoning, confidence, created_at
+- **`trips`** — completed trip records: id, user_id, session_id, destination, days, start_date, budget, itinerary_json (jsonb), itinerary_md, created_at
+- **`trip_embeddings`** — pgvector embeddings of trip summaries: id, trip_id, user_id, text_chunk, embedding (vector), created_at
+- **`place_interactions`** — HITL reactions per user: id, user_id, trip_id, destination, place_name, place_type, reaction (`must_have`|`interested`|`rejected`), notes, created_at
+- **`destination_knowledge`** — DKB structured cache: id, destination (ASCII-normalized), category, content_json (jsonb), source, expires_at, created_at, updated_at, fetch_count. Unique on (destination, category).
+- **`destination_embeddings`** — DKB semantic vectors: id, destination, category, text_chunk, embedding (vector), source, expires_at, created_at
+
+#### Repos and stores
+
+- **`database.py`** — `engine`, `SessionLocal`, `Base`, `init_db()`. `init_db()` drops and recreates ORM tables if schema is stale.
 - **`user_repo.py`** — CRUD helpers: `create_user`, `get_user_by_email`, `get_user_by_id`, `verify_password`, `create_session`, `save_message`, `get_recent_messages`, `update_preferences`.
+- **`plan_job_repo.py`** — CRUD for `plan_jobs`: `create_job`, `update_status`, `set_discovery_result`, `set_preference_packet`, `set_result`, `set_error`, `get_job`, `update_result_itinerary`.
+- **`agent_trace_repo.py`** — `write_trace`, `get_traces_for_job`, `extract_trace_from_output` (parses `---TRACE---` JSON block or falls back to bullet heuristic).
+- **`dkb_store.py`** — `DKBStore`: cache-aside store for destination knowledge. `lookup()` exact structured read; `semantic_search()` pgvector similarity; `get_destination_context()` pre-fetch all categories for a destination; `write()` upserts structured row + embeds text via OpenAI ada-002. ASCII-normalizes destination names so diacritics match.
+- **`dkb_constants.py`** — `TTL_BY_CATEGORY` (dict of category → TTL days), `CATEGORIES` list, `SEMANTIC_SCORE_THRESHOLD = 0.75`.
+- **`user_memory.py`** — `UserMemoryStore`: `get_user_context()` loads preferences + past trips + place history; `format_context_for_prompt()` builds enriched profile string; `get_session_messages()` loads chat history; `save_trip()` inserts into `trips` + embeds summary; `save_place_interactions()` persists HITL reactions to `place_interactions`.
 
 ### React Frontend (`app/src/`)
 
@@ -99,6 +134,8 @@ Built with Create React App on port 3001. Key components:
 - **`pages/HomePage.jsx`** — landing page
 - **`components/PlanView.jsx`** — renders completed itinerary with tabbed `ItineraryView` and `MapView`. Shows `modifyStatus` overlay on the map panel while a modification is running.
 - **`components/ItineraryView.jsx`** / **`ItineraryView.css`** — tabbed day-by-day itinerary with activity cards and TripAdvisor photos. Prefers `itineraryJson` (structured) over markdown parsing via `parseItinerary`. Shows accommodation card with hotel photo.
+- **`components/HITLCheckpoint.jsx`** / **`HITLCheckpoint.css`** — HITL checkpoint shown between discovery and planning phases. Hotel panel: single-select radio style. Activity/Attraction panels: multi-react (must_have / interested / rejected) with per-card notes. Confirm button disabled until hotel selected + at least one activity and attraction reacted to. Emits `PreferencePacket`-shaped object via `onSubmit`.
+- **`components/ModifyCheckpoint.jsx`** / **`ModifyCheckpoint.css`** — option picker shown during modification flow; single-select card grid.
 - **`components/ChatInput.jsx`**, **`ChatMessage.jsx`**, **`TripCard.jsx`**, **`MapView.jsx`** — UI primitives
 - **`hooks/useChat.js`** — manages chat messages, `POST /api/chat` calls, plan confirmation flow, and modification flow (`isModifying`, `modifyStatus`). Accepts `userId` for per-user localStorage scoping.
 - **`hooks/useTrips.js`** — manages plan start and SSE streaming
@@ -109,27 +146,41 @@ Built with Create React App on port 3001. Key components:
 
 ### CrewAI Pipeline (`src/ai_travel_agent/`)
 
-Six agents defined in `config/agents.yaml`, wired in `crew.py`. The first three research tasks run in **parallel** (`async_execution=True`); subsequent tasks are sequential.
+Two crew modes: legacy full crew (6 agents, `crew.py`) and new two-phase orchestrated crews.
+
+#### Legacy full crew (`AiTravelAgent.crew()`)
+
+Six agents defined in `config/agents.yaml`. First three research tasks run in **parallel** (`async_execution=True`); subsequent tasks sequential.
 
 1. **`hotel_researcher`** — Uses three `BookingTool`s to research hotels and accommodation options.
 2. **`restaurant_researcher`** — Uses three `TripAdvisorTool`s + optional `SerperDevTool` to research signature dishes and top eateries.
 3. **`attractions_researcher`** — Uses three `TripAdvisorTool`s + `OpenWeatherAssistantTool` + optional `SerperDevTool` to research attractions and weather.
-4. **`research_synthesizer`** — No tools. Merges the three parallel research reports into a single structured brief. Receives context from all three research tasks.
-5. **`location_geocoder`** — Uses `GoongGeocodeTool` + optional `SerperDevTool` to geocode every named location from the brief into a validated coordinate table.
-6. **`itinerary_planner`** — Uses `OpenWeatherAssistantTool` + `GoongDistanceMatrixTool` + `GoongTripOptimizationTool`. Produces the final itinerary as a **JSON object** matching `ItineraryJSON` schema, saved to `exports/travel_itinerary.json`. Receives context from `synthesize_research_task` and `geocode_locations_task`.
+4. **`research_synthesizer`** — No tools. Merges the three parallel research reports into a single structured brief.
+5. **`location_geocoder`** — Uses `GoongGeocodeTool` + optional `SerperDevTool` to geocode every named location.
+6. **`itinerary_planner`** — Uses `OpenWeatherAssistantTool` + `GoongDistanceMatrixTool` + `GoongTripOptimizationTool`. Produces final itinerary as JSON matching `ItineraryJSON` schema, saved to `exports/travel_itinerary.json`.
 
-Task definitions (descriptions, expected outputs, agent assignments, context dependencies) live in `config/tasks.yaml`.
+#### Discovery crew (`AiTravelAgent.discovery_crew()`)
+
+Round 1 light research. Runs hotel_researcher + restaurant_researcher + attractions_researcher in parallel. Output is a `DiscoveryResult` JSON (hotels/activities/attractions/restaurant_brief) for HITL cards. Checks DKB cache first; writes back to DKB after.
+
+#### Targeted crew (`AiTravelAgent.targeted_crew()`)
+
+Round 2 deep research + planning after HITL. Receives `discovery_json` (raw Round 1 result) + `pref_str` (formatted `PreferencePacket`). Runs research_synthesizer → location_geocoder → itinerary_planner.
 
 #### Modification Mini-Crew (`AiTravelAgent.modification_crew()`)
 
 Assembles a targeted 1-2 agent crew to apply a single change to an existing itinerary:
 
-- `hotel` change → `hotel_researcher` (Booking tools) + `itinerary_planner`
-- `restaurant` change → `restaurant_researcher` (TripAdvisor) + `itinerary_planner`
-- `activity` change → `attractions_researcher` (TripAdvisor) + `itinerary_planner`
+- `hotel` change → `hotel_researcher` + `itinerary_planner`
+- `restaurant` change → `restaurant_researcher` + `itinerary_planner`
+- `activity` change → `attractions_researcher` + `itinerary_planner`
 - `schedule`/`general` → `itinerary_planner` only
 
-The planner always receives the full current `itinerary_json` and must return the complete updated JSON preserving all unaffected days.
+Task definitions (descriptions, expected outputs, agent assignments, context dependencies) live in `config/tasks.yaml`.
+
+#### Agent Traces
+
+Each crew task optionally emits a `---TRACE---` JSON block in its output with keys: `options_considered`, `filtered_out`, `selected`, `reasoning`, `confidence`. `extract_trace_from_output()` parses this; falls back to bullet-list heuristics. Traces stored in `agent_traces` table and surfaced to chat agent via `GET /api/orchestrate/{trip_id}/traces`.
 
 ### Custom Tools (`src/ai_travel_agent/tools/`)
 
@@ -151,6 +202,7 @@ The planner always receives the full current `itinerary_json` and must return th
 ### Output Files
 
 The FastAPI pipeline writes to `exports/` in the working directory:
+
 - `travel_itinerary.json` — primary output; structured `ItineraryJSON` from the planner task
 - `travel_itinerary.md` — generated from the JSON by `itinerary_json_to_markdown()` in `server.py`
 - `calendar_events.txt` — calendar event text
@@ -161,6 +213,25 @@ All four files are bundled into `travel_package.zip` for download.
 ### Knowledge
 
 `knowledge/user_preference.txt` is a CrewAI knowledge file injected into agents at runtime with user profile context (name, role, location).
+
+### User Preference Extraction
+
+After a completed plan, `extract_preferences_from_trip()` calls GPT-4o on recent chat messages to extract a structured `deduced_preferences` + `exemplars` profile:
+
+```json
+{
+  "deduced_preferences": {
+    "positives": ["highland scenery", "local homestays"],
+    "negatives": ["commercialized resorts"]
+  },
+  "exemplars": {
+    "highly_rated": ["Topas Ecolodge (Sa Pa)"],
+    "highly_disliked": ["Sun World Fansipan Legend"]
+  }
+}
+```
+
+This is stored in `User.preferences_json` and injected into the chat agent system prompt via `UserMemoryStore.format_context_for_prompt()`.
 
 ### Tests
 

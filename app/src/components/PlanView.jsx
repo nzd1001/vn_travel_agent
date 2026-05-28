@@ -53,7 +53,7 @@ export default function PlanView({ itinerary, itineraryJson, planStatus, modifyS
         <ItineraryView itinerary={itinerary} itineraryJson={itineraryJson} destination={destination} />
         <div className="plan-map-panel" style={{ position: 'relative' }}>
           <h3>Locations</h3>
-          <MapView itinerary={itinerary} destination={destination} />
+          <MapView itineraryJson={itineraryJson} destination={destination} />
           {modifyStatus && (
             <div className="map-modify-overlay">
               <span className="map-modify-spinner" />

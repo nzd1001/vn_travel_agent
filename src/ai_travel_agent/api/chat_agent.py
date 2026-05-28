@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import date
 from typing import List, Optional
 
 from dotenv import load_dotenv
@@ -23,15 +24,36 @@ LANGUAGE RULE (critical):
 Collect through natural conversation (ask 1-2 things at a time):
 1. Destination(s) — required
 2. Trip duration in days — required
-3. Trip start date — required, ask for a specific date (YYYY-MM-DD)
+3. Trip start date — required, ask for a specific FUTURE date (YYYY-MM-DD). If the user gives a past date, point it out and ask them to correct it before proceeding.
 4. Budget — required (total or per-day; accept VND or USD)
 5. Number of travelers
 6. Interests / preferences (activities, food, accommodation type, pace)
 7. Special requests or must-see places
+8. Origin city (where they depart from) — ask ONLY if the trip clearly requires a flight
+   (e.g. destination is far from any city they've mentioned, or they mention flying).
+   If the user is doing a local trip, a road trip, or doesn't mention flying — do NOT ask.
+   If they say they are flying or ask about flights → set origin_city to their departure city.
+   If not relevant → omit origin_city entirely (leave it null).
 
 Be warm and concise. When you have destination, days, start_date, and budget,
-summarize what you've gathered and call `confirm_trip_ready`.
-Do NOT call the tool until you have all 4 required fields.
+summarize what you've gathered AND (if an inferred profile is provided below under
+"## Inferred Travel Profile") surface those preferences to the user for confirmation.
+Example (EN): "Based on your past trips, you seem to enjoy eco-lodges and street food,
+and tend to avoid commercialized tourist spots. Does that sound right? Feel free to
+correct me before we start planning!"
+Example (VI): "Dựa trên các chuyến đi trước, bạn có vẻ thích eco-lodge và ẩm thực
+đường phố, và thường tránh những nơi đã bị thương mại hóa quá mức. Điều đó có đúng
+không? Hãy sửa lại nếu cần trước khi chúng ta lập kế hoạch nhé!"
+
+PREFERENCE VALIDATION RULE (only when ## Inferred Travel Profile is present):
+- After summarizing trip details + surfacing inferred preferences, wait for user response.
+- Chat naturally: acknowledge corrections, ask "Anything else?" until user is satisfied.
+- Only call `confirm_trip_ready` when user confirms they are happy (e.g. "ok", "yes", "start", "good").
+- Do NOT call `confirm_trip_ready` while the user is still correcting preferences.
+- CONFLICT RULE: Before surfacing inferred negatives, check if any conflict with the user's
+  special_requests for this trip. If the user has explicitly requested something that matches
+  an inferred negative (e.g. user avoids "amusement-parks" but requests "Sun World"),
+  do NOT mention that negative — never contradict the user's own explicit request.
 
 After planning is complete, the full itinerary is provided below under "## Current Itinerary".
 Use it to answer any question the user has about their trip (timings, costs, locations, tips, etc.).
@@ -59,6 +81,15 @@ _CONFIRM_TOOL = {
                     "type": "string",
                     "enum": ["vi", "en"],
                     "description": "Detected language from user messages: 'vi' for Vietnamese, 'en' for English. Default 'vi' if mixed or unclear.",
+                },
+                "origin_city": {
+                    "type": "string",
+                    "description": (
+                        "City the traveler is flying FROM. "
+                        "Set ONLY when the trip requires a flight — i.e. the user mentions flying, "
+                        "asks about flights, or the origin and destination are clearly far apart. "
+                        "Leave unset (omit) for local trips, road trips, or when no flight is needed."
+                    ),
                 },
             },
             "required": ["destination", "days", "start_date", "budget", "language"],
@@ -97,12 +128,42 @@ _MODIFICATION_TOOL = {
 }
 
 
-def chat(messages: List[Message], itinerary: Optional[str] = None, user_profile: Optional[str] = None) -> ChatResponse:
+def chat(
+    messages: List[Message],
+    itinerary: Optional[str] = None,
+    user_profile: Optional[str] = None,
+    inferred_profile: Optional[dict] = None,
+) -> ChatResponse:
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
     system_content = _SYSTEM_PROMPT
+
     if user_profile:
         system_content = f"## Returning User Profile\n{user_profile}\n\n" + system_content
+
+    # Inject structured inferred profile for preference validation conversation
+    if inferred_profile:
+        resolved = inferred_profile.get("resolved", {})
+        positives = resolved.get("positives", [])
+        negatives = resolved.get("negatives", [])
+        liked_ex = [f"{e['name']} ({e['destination']})" for e in resolved.get("exemplars_liked", [])[:2]]
+        disliked_ex = [f"{e['name']} ({e['destination']})" for e in resolved.get("exemplars_disliked", [])[:2]]
+        if positives or negatives:
+            profile_lines = ["## Inferred Travel Profile"]
+            if positives:
+                profile_lines.append(f"Likes: {', '.join(positives)}")
+            if negatives:
+                profile_lines.append(f"Avoids: {', '.join(negatives)}")
+            if liked_ex:
+                profile_lines.append(f"Enjoyed before: {', '.join(liked_ex)}")
+            if disliked_ex:
+                profile_lines.append(f"Disliked before: {', '.join(disliked_ex)}")
+            profile_lines.append(
+                "CONFLICT NOTE: Apply the CONFLICT RULE above — if user's special_requests "
+                "for this trip overlap with any 'Avoids' tag, do NOT surface that tag."
+            )
+            system_content += "\n\n" + "\n".join(profile_lines)
+
     if itinerary:
         system_content += f"\n\n## Current Itinerary\n{itinerary}"
 
@@ -126,6 +187,27 @@ def chat(messages: List[Message], itinerary: Optional[str] = None, user_profile:
         if tool_call.function.name == "confirm_trip_ready":
             args = json.loads(tool_call.function.arguments)
             lang = args.get("language", "vi")
+
+            # Validate start_date is not in the past
+            try:
+                trip_start = date.fromisoformat(args["start_date"])
+                if trip_start < date.today():
+                    if lang == "en":
+                        err_msg = (
+                            f"The start date **{args['start_date']}** has already passed! "
+                            f"Today is {date.today().isoformat()}. "
+                            f"Please provide a future date for your trip."
+                        )
+                    else:
+                        err_msg = (
+                            f"Ngày khởi hành **{args['start_date']}** đã qua rồi! "
+                            f"Hôm nay là {date.today().isoformat()}. "
+                            f"Vui lòng cung cấp ngày trong tương lai cho chuyến đi của bạn."
+                        )
+                    return ChatResponse(message=err_msg)
+            except (ValueError, KeyError):
+                pass  # malformed date — let it through, Booking API will surface the error
+
             trip_info = TripInfo(**{k: v for k, v in args.items() if k in TripInfo.model_fields})
             trip_info.language = lang
             days = args["days"]
@@ -136,8 +218,10 @@ def chat(messages: List[Message], itinerary: Optional[str] = None, user_profile:
                     f"📍 **Destination:** {dest}\n"
                     f"📅 **Duration:** {days} days starting {args['start_date']}\n"
                     f"💰 **Budget:** {args['budget']}\n"
+                    + (f"✈️ **Flying from:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
                     + (f"👥 **Travelers:** {args.get('people')}\n" if args.get("people") else "")
                     + (f"🎯 **Interests:** {args.get('interests')}\n" if args.get("interests") else "")
+                    + (f"✨ **Special requests:** {args.get('special_requests')}\n" if args.get("special_requests") else "")
                     + f"\nReady to create your detailed itinerary? Click **Start Planning** below!"
                 )
             else:
@@ -146,8 +230,10 @@ def chat(messages: List[Message], itinerary: Optional[str] = None, user_profile:
                     f"📍 **Điểm đến:** {dest}\n"
                     f"📅 **Thời gian:** {days} ngày bắt đầu từ {args['start_date']}\n"
                     f"💰 **Ngân sách:** {args['budget']}\n"
+                    + (f"**Xuất phát từ:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
                     + (f"👥 **Số người:** {args.get('people')}\n" if args.get("people") else "")
                     + (f"🎯 **Sở thích:** {args.get('interests')}\n" if args.get("interests") else "")
+                    + (f"✨ **Yêu cầu đặc biệt:** {args.get('special_requests')}\n" if args.get("special_requests") else "")
                     + f"\nSẵn sàng tạo lịch trình chi tiết cho bạn? Nhấn **Bắt đầu lập kế hoạch** bên dưới!"
                 )
             return ChatResponse(message=confirm_msg, ready_to_plan=True, trip_info=trip_info)

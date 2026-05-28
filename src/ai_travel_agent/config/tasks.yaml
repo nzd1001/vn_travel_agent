@@ -1,3 +1,43 @@
+research_flights_task:
+  description: >
+    Research flight options for a trip to {destination} starting on {start_date}
+    for {days} days. Consider the traveler's origin city and preferences: {preferences}.
+
+    AIRPORT CODE RULE — CRITICAL:
+      Always use IATA_CODE.AIRPORT format (e.g. SGN.AIRPORT, HAN.AIRPORT, DAD.AIRPORT).
+      If you are NOT 100% certain of any airport's IATA code, use Serper web search FIRST:
+        Query: "IATA airport code [city name]"
+      Then call Flight Search with the verified codes.
+
+    TOOL CALL PLAN — follow in order, no extra calls:
+      1. Identify the traveler's departure city from {preferences}. If not specified, assume Hanoi (HAN.AIRPORT).
+      2. Identify the destination airport code for {destination}. Look up if unsure.
+      3. Call Flight Search (ONEWAY) — from departure city to {destination}, depart_date = {start_date},
+         adults inferred from {preferences}, cabin_class = ECONOMY unless preferences say otherwise,
+         currency = {currency}, order_by = BEST.
+      4. If a return flight is needed (round trip), call Flight Search (ONEWAY) for the return leg:
+         from {destination} back to departure city, depart_date = {start_date} + {days} days.
+      5. If {destination} requires a connecting domestic leg from a hub airport,
+         call Flight Search for that leg only if the connection is NOT included in step 3.
+
+    Do NOT make more than 3 Flight Search calls total. Stop once all required legs are covered.
+  expected_output: >
+    A flight research report for the trip to {destination} with:
+
+    ## Outbound Flight Options (top 3)
+    For each: airline, flight number, departure city & time, arrival city & time,
+    duration, stops, cabin class, total price in {currency}, booking notes.
+
+    ## Return Flight Options (top 3) — if applicable
+    Same fields as above.
+
+    ## Connecting Domestic Leg — if applicable
+    Same fields as above.
+
+    ## Recommendation
+    Best value option for the traveler's budget and schedule with a brief justification.
+  agent: flight_researcher
+
 research_hotels_task:
   description: >
     Research accommodation options in {destination} for a {days}-day trip starting
@@ -29,43 +69,28 @@ research_hotels_task:
 
 research_restaurants_task:
   description: >
-    Research the best local eateries in {destination} for a {days}-day trip,
-    focusing on signature regional cuisine. Consider: {preferences}.
+    Research restaurants for every meal type (breakfast, lunch, dinner) in {destination}
+    for a {days}-day trip. Consider: {preferences}.
 
-    SIGNATURE-CUISINE WORKFLOW — follow in order:
-      1. Serper search: "Những món ăn nhất định phải thử khi đến {destination}"
-         (use English for non-Vietnamese destinations).
-         From the results, select the top signature dishes / street foods.
-         Target approximately 2-3 dishes per day of the trip (cap at 10 total).
+    WORKFLOW:
+      1. Serper search: "signature dishes of {destination}" — identify top 5-8 local dishes.
+      2. For each dish, one Serper search: "best [dish] restaurant {destination}"
+         Note top 2-3 spots per dish (name, neighborhood, estimated price).
+      3. TripAdvisor Location Search: category "restaurants", city name in search_query,
+         language "en". TripAdvisor Location Details for top 4-5 results.
+         Extract web_url from each details response. NO reviews call.
 
-      2. For each selected dish, one Serper search:
-         "Những quán [dish name] ngon nhất {destination}"
-         Note the top 2-3 eateries mentioned per dish (name + any address clues).
-
-      3. TripAdvisor Location Search with category "restaurants", city name in
-         search_query (e.g. "nha hang Ha Noi"), address = city without diacritics,
-         language = "vn". Get Details for top 3 results (language = "vi").
-
-    Do NOT repeat any search query. Stop once every selected dish has at least
-    one confirmed eatery and the TripAdvisor pass is complete.
+    Do NOT repeat any search query. Stop once all meal types are covered.
   expected_output: >
-    A restaurant research report for {destination} containing:
+    A restaurant research report for {destination} grouped by meal type:
 
-    ## Signature Dishes of {destination}
-    List the selected signature dishes with a one-line description of each.
+    ## Breakfast Options
+    ## Lunch Options
+    ## Dinner Options
 
-    ## Eateries by Dish
-    One section per dish (e.g. "### Bánh Đa Cua"), each listing:
-    - Eatery name
-    - Address or neighborhood (from Serper results)
-    - Why it is recommended (popular, long-standing, local favorite, etc.)
-    - Estimated price per person ({currency})
-
-    ## Additional Restaurants (TripAdvisor)
-    Up to 3 highly-rated restaurants from TripAdvisor not already covered above:
-    - Name, cuisine type, rating, price range, neighborhood, must-try dish
-
-    Note the best meal time for each entry (breakfast / lunch / dinner / snack).
+    Each entry: name, cuisine type, price range per person ({currency}), neighborhood/area,
+    must-try dish, url (TripAdvisor web_url or Serper source URL).
+    Cover enough options for {days} days (at least {days} options per meal type).
   agent: restaurant_researcher
 
 research_attractions_task:
@@ -73,51 +98,44 @@ research_attractions_task:
     Research top attractions, landmarks, and local experiences in {destination}
     for a {days}-day trip starting on {start_date}. Consider: {preferences}.
 
-    LANGUAGE RULE: If {destination} is in Vietnam, write TripAdvisor search queries
-    in Vietnamese.
-
-    TOOL CALL PLAN — follow in order, no extra calls:
-      1. One Serper search: general overview of {destination}, practical travel info
-         (transport, safety, local tips, cultural etiquette).
-      2. One TripAdvisor Location Search with category "attractions". City name MUST
-         be in search_query (e.g. "dia diem du lich Ha Noi"), address = city without
-         diacritics, language = "vn".
-      3. TripAdvisor Location Details for the top 6 results. Use language = "vi".
-      4. TripAdvisor Location Reviews for the top 3 results. Use language = "vi".
-      5. One OpenWeather call — ONLY if the trip starts within 14 days of today
-         ({start_date}). Skip entirely if farther out.
+    TOOL CALL PLAN — follow in order:
+      1. TripAdvisor Location Search: category "attractions", city name in search_query
+         (e.g. "landmarks sights Ha Noi"), language "en".
+      2. TripAdvisor Location Details for the top 6 results. Extract web_url. NO reviews call.
+      3. One OpenWeather call — ONLY if the trip starts within 14 days of today ({start_date}).
 
     Do NOT repeat searches. Stop once you have 10-15 attraction options.
   expected_output: >
     An attractions research report for {destination} including:
-    - 10-15 attractions/activities with TripAdvisor ratings, entry fees, and
-      estimated visit duration
-    - Suggested groupings by theme (e.g. "Heritage sites", "Nature & beaches",
-      "Food & markets", "Hidden gems") — note which attractions are geographically
-      close to each other
-    - Practical travel info: local transport options, safety tips, cultural notes
-    - Weather forecast (only if trip is within 14 days; otherwise omit entirely)
-    All information should be current and relevant to the specified travel dates.
+    - 10-15 attractions/activities with TripAdvisor ratings, entry fees, estimated
+      visit duration, and url (TripAdvisor web_url)
+    - Suggested groupings by theme (Heritage sites, Nature, Food & Markets, Hidden gems)
+    - Practical travel info: transport, safety tips, cultural notes
+    - Weather forecast (only if trip is within 14 days; otherwise omit)
   agent: attractions_researcher
 
 synthesize_research_task:
   description: >
-    Merge the three research reports (hotels, restaurants, attractions) for
-    {destination} into a single structured brief. Make no tool calls — this is
-    pure synthesis. Preferences for context: {preferences}.
+    Merge the four research reports (flights, hotels, restaurants, attractions) for
+    {destination} into a single structured planning brief. No tool calls.
+    Preferences for context: {preferences}.
 
-    SYNTHESIS RULES:
-      - De-duplicate any locations that appear in more than one report.
-      - Flag any conflicts (e.g. price discrepancies between reports).
-      - Highlight the single best-value hotel recommendation based on {preferences}.
-      - Group restaurants by meal type (breakfast / lunch / dinner) and neighborhood.
-      - Group attractions by the theme clusters identified in the attractions report
-        (e.g. "Heritage sites", "Beach & Nature", "Food & Markets").
-      - For each attraction group, note which locations are geographically close to
-        each other based on the neighborhoods described in the research.
-      - Carry forward all weather data, practical tips, and transport info as-is.
+    RULES:
+      - De-duplicate locations appearing in multiple reports.
+      - Flag any price/rating conflicts between reports.
+      - Highlight the single best-value hotel recommendation.
+      - Group restaurants by meal type (Breakfast / Lunch / Dinner).
+      - Group attractions by theme clusters.
+      - Carry through all URLs from research reports.
+      - Include flight options verbatim from research_flights_task output.
+        If no flight data, omit the Flight Options section.
   expected_output: >
-    A single structured research brief for {destination} in markdown, containing:
+    A single structured research brief for {destination} in markdown:
+
+    ## Flight Options
+    Top 3 outbound flights: airline, flight number, dep/arr times, duration, stops,
+    total price in {currency}. Return flights if applicable. Recommendation.
+    (Omit this section if no flight data was found.)
 
     ## Recommended Hotel
     Name, nightly rate ({currency}), total for {days} nights, location, review score, URL.
@@ -126,101 +144,154 @@ synthesize_research_task:
     Up to 2 alternatives with the same fields.
 
     ## Attractions by Theme
-    One section per theme group (e.g. "### Heritage Sites"), each listing:
-    - Attraction name, TripAdvisor rating, entry fee, estimated visit duration
-    - Neighborhood / area
-    - Proximity note (e.g. "5 min walk from X")
+    One section per theme. Each entry: name, rating, entry fee, duration, area, url.
 
     ## Restaurants by Meal Type
-    Sections: Breakfast, Lunch, Dinner. Each entry:
-    - Name, cuisine, price range per person ({currency}), neighborhood, must-try dish
+    Sections: Breakfast, Lunch, Dinner. Each entry: name, cuisine, price range, area,
+    must-try dish, url.
 
     ## Practical Info
-    Transport options, safety tips, cultural notes, weather forecast (if available).
+    Transport options, safety tips, cultural notes, weather (if available).
 
-    Formatted as markdown without code fences.
+    No code fences. Preserve all URLs as plain text.
   agent: research_synthesizer
   context:
+    - research_flights_task
     - research_hotels_task
     - research_restaurants_task
     - research_attractions_task
 
+synthesize_from_discovery_task:
+  description: >
+    Build a structured planning brief for {destination} from the discovery research
+    and user's HITL preferences. No tool calls — pure synthesis and filtering.
+
+    INPUTS:
+      - {discovery_result} — JSON with keys: destination, hotels, activities,
+        attractions, restaurant_brief, flight_brief
+      - {preferences} — user's HITL verdicts (chosen hotel, must-have/interested/skip items)
+
+    RULES:
+      1. HOTEL: Find hotel named in "CHOSEN HOTEL:" from {preferences} in the hotels array.
+         Extract its price, area, description, url. If not found, use first must_have hotel.
+      2. ACTIVITIES: Include items marked "MUST include" and "also interested in".
+         Exclude items marked "SKIP". Preserve name, description, duration_hours, area, url.
+      3. ATTRACTIONS: Same filtering as activities.
+      4. RESTAURANTS: Include the full restaurant_brief from {discovery_result} as-is.
+      5. FLIGHTS: If flight_brief in {discovery_result} is non-empty, copy it verbatim
+         under "## Flight Options". If empty or missing, omit the section entirely.
+      6. Preserve all URLs. Use empty string "" if url is missing.
+  expected_output: >
+    A structured planning brief in markdown (no code fences):
+
+    ## Flight Options
+    [Full flight_brief content verbatim — omit this section if flight_brief is empty]
+
+    ## Chosen Hotel
+    Name | Price/night | Area | URL
+
+    ## Activities (selected by user)
+    For each: name, description, duration_hours, area, url, preference (must/interested)
+
+    ## Attractions (selected by user)
+    For each: name, description, duration_hours, area, url, preference (must/interested)
+
+    ## Restaurants
+    [Full restaurant_brief content from discovery, grouped by meal type with URLs]
+
+    ## Practical Info
+    Any relevant travel notes.
+  agent: research_synthesizer
+
 geocode_locations_task:
   description: >
-    Using the synthesized research brief for {destination}, geocode every named
-    location (hotel, all attractions, all restaurants) into a validated coordinate
-    table that includes human-readable text addresses.
+    Using the planning brief for {destination}, geocode every named location
+    (hotel, all activities, all attractions, all restaurants) into a validated
+    coordinate table with human-readable text addresses.
 
     TOOL CALL PLAN:
-      1. Extract every location name from the synthesized brief.
+      1. Extract every location name from the planning brief.
       2. For each location, call Goong Forward Geocode with:
          "<location name>, {destination}, Việt Nam"
       3. VALIDATION — check if {destination} appears in ANY of: Province, City,
          District, or formatted address (ignore diacritics in comparison).
-         - Matches → VALID; record lat, lng, and the text address from the result.
-         - No match → trigger FALLBACK:
+         - Matches → VALID; record lat, lng, and text address.
+         - No match → FALLBACK:
              a. Serper search: "[location name] {destination} địa chỉ"
-             b. Extract the street address from the result.
-             c. Retry Goong with the full address string.
-             d. Apply the same validation. Still fails → mark INVALID, note substitute.
+             b. Extract street address from result.
+             c. Retry Goong with full address string.
+             d. Still fails → mark INVALID, note substitute.
       4. Never repeat the same Goong query string.
   expected_output: >
     A coordinate lookup table in markdown, one row per location:
 
     | Location | Type | Lat | Lng | Address | Status | Note |
     |---|---|---|---|---|---|---|
-    | Hotel name | hotel | 21.0285 | 105.8542 | 15 Trần Phú, Hội An | VALID | (recommended) |
-    | Attraction A | attraction | ... | ... | 5 Nguyễn Thái Học, Hội An | VALID | |
+    | Hotel name | hotel | 21.0285 | 105.8542 | 15 Trần Phú, Hội An | VALID | (chosen) |
+    | Activity A | activity | ... | ... | 5 Nguyễn Thái Học | VALID | |
     | Restaurant B | restaurant | ... | ... | — | INVALID | substitute: X |
 
-    The Address column must contain a human-readable street address — never raw
-    coordinates. Include every location from the synthesized brief.
+    Address column must be human-readable street address — never raw coordinates.
+    Include every location from the planning brief.
   agent: location_geocoder
   context:
     - synthesize_research_task
 
 plan_itinerary_task:
   description: >
-    Using the synthesized research brief and the pre-validated coordinate table,
-    create a detailed {days}-day itinerary for {destination} starting on {start_date}.
+    Using the planning brief and pre-validated coordinate table, create a detailed
+    {days}-day itinerary for {destination} starting on {start_date}.
     Strictly respect the budget and all preferences: {preferences}.
 
-    DAY THEMING STRATEGY:
-      - Assign a meaningful theme to each day using the attraction groups from the
-        synthesized brief (e.g. "Day 1: Food & Culture Tour", "Day 2: Heritage Trail").
-      - Within each themed day, pick geographically close or thematically related
-        attractions to minimize transit time.
+    FLIGHT CONTEXT — if brief contains "## Flight Options":
+      Read the recommended outbound flight departure/arrival time.
+      Day 1: if arrival is afternoon (14:00+) schedule only afternoon/evening activities.
+             If arrival is evening (18:00+) schedule dinner only.
+             Add a "Morning" section labelled "Arrival" with the flight details
+             (airline, flight number, arrival time, airport → hotel transfer).
+      Last day: if return departs before 12:00, schedule morning activities only then
+             airport transfer. Add a "Departure" section with flight details.
+             If return departs after 14:00, schedule half-day activities then transfer.
+      Include flight cost in cost_summary notes if price is known.
 
-    ROUTING STRATEGY — coordinates are pre-validated, DO NOT call Goong Geocode:
-      Step A. Read lat/lng values directly from the coordinate table.
-              Skip any row marked INVALID; use its suggested substitute instead.
-      Step B. Each day's route starts from the hotel (use hotel's lat/lng as origin).
-      Step C. Days with 2 stops: call Goong Distance Matrix once (hotel + stops).
-              Days with 3+ stops: call Goong Trip Optimization once with hotel as the
-              fixed start — use the returned visit order for the schedule.
+    DAY STRUCTURE — MANDATORY for every day:
+      1. Morning   — breakfast restaurant + at least 1 activity or attraction
+                     (Day 1 exception: "Arrival" block if flight lands same day)
+      2. Lunch     — 1 lunch restaurant from the brief
+      3. Afternoon — at least 1 activity or attraction
+      4. Dinner    — 1 dinner restaurant from the brief
+      5. Evening   — optional: activity, attraction, or bar/café
+      Every day MUST have exactly 3 meals. Must-have items scheduled first.
+
+    URL RULE — carry through every url from the planning brief:
+      Each activity and the accommodation object must include the "url" field.
+      Copy url exactly from the brief. Use "" if not available.
+
+    COORDINATES — copy lat/lng from geocoder coordinate table into every activity and accommodation:
+      Set "lat" and "lng" fields from the validated coordinate table row matching the place name.
+      INVALID rows → set lat/lng to null. Never invent or estimate coordinates.
+
+    ROUTING — coordinates are pre-validated, DO NOT call Goong Geocode:
+      Step A. Read lat/lng from coordinate table. Skip INVALID rows (use substitute).
+      Step B. Each day route starts from hotel (hotel lat/lng = first origin).
+      Step C. Days with 2 stops → Goong Distance Matrix once.
+              Days with 3+ stops → Goong Trip Optimization once (hotel as fixed start).
       Limit: 1 Distance Matrix OR 1 Trip Optimization per day (not both).
-      Always include estimated travel time between every stop (e.g. "~15 min by taxi").
+      Always include estimated travel time between every stop.
 
     WEATHER:
-      - If trip starts within 14 days of today ({start_date}) AND the synthesized brief
-        contains no day-by-day forecast: call OpenWeather once for the entire trip.
-      - If trip is more than 14 days away: include only a brief seasonal climate note;
-        do NOT state specific temperatures or rain probabilities as a forecast.
+      Trip within 14 days AND no forecast in brief → call OpenWeather once.
+      Trip more than 14 days out → seasonal note only, no specific temperatures.
 
-    BUDGET & COST TRACKING:
-      - Use the recommended hotel's nightly price × {days} = accommodation total.
-      - Track entrance fees, meals, and transport per activity and per day.
-      - Show running cumulative cost total at the end of each day.
-      - Final cost summary: accommodation total + all daily totals = grand total.
-      - Compare grand total to budget in {preferences}; if over budget, substitute
-        expensive activities with free alternatives (parks, temples, markets).
+    BUDGET & COST:
+      Hotel nightly rate × {days} = accommodation total.
+      Track entry fees, meals, transport per day. Running cumulative total per day.
+      If over budget, substitute expensive items with free alternatives.
 
     LANGUAGE & CURRENCY — STRICT:
-      - Write ALL human-readable text (themes, descriptions, weather, notes) in {language}.
-        "vi" = Vietnamese. "en" = English.
-      - Use {currency} for every cost value in the JSON output.
-        VND format: "150.000 VND". USD format: "$8".
-      - Section time-of-day labels must match {language}:
+      All human-readable text in {language} (vi = Vietnamese, en = English).
+      All costs in {currency} (VND: "150.000 VND", USD: "$8").
+      Section labels in {language}:
         vi: "Buổi sáng", "Buổi trưa", "Buổi chiều", "Buổi tối", "Buổi tối muộn"
         en: "Morning", "Lunch", "Afternoon", "Dinner", "Evening"
   expected_output: >
@@ -245,8 +316,11 @@ plan_itinerary_task:
                   "name": "Place or restaurant name",
                   "description": "Brief description",
                   "address": "Full street address",
+                  "lat": 12.3456,
+                  "lng": 108.1234,
                   "cost": "Free | X {currency} | X-Y {currency} per person",
-                  "travel": "X min by taxi/walk/bus to next stop"
+                  "travel": "X min by taxi/walk/bus to next stop",
+                  "url": "https://... or empty string"
                 }
               ]
             }
@@ -258,8 +332,11 @@ plan_itinerary_task:
         "name": "Hotel name",
         "price": "X {currency}/night",
         "address": "Full street address",
+        "lat": 12.3456,
+        "lng": 108.1234,
         "description": "Why chosen",
-        "total": "X {currency} for N nights"
+        "total": "X {currency} for N nights",
+        "url": "https://booking.com/... or empty string"
       },
       "cost_summary": {
         "accommodation_total": "X {currency}",
@@ -271,8 +348,8 @@ plan_itinerary_task:
     }
 
     Rules:
-    - Include ALL days, sections, and activities from the plan.
-    - Use empty string "" for any missing optional field — never null or undefined.
+    - Include ALL days, sections, and activities.
+    - Use "" for any missing optional field — never null or undefined.
     - Output ONLY the JSON object — no preamble, no explanation, no code fences.
   agent: itinerary_planner
   context:

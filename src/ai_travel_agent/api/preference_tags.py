@@ -1,0 +1,107 @@
+"""Canonical travel preference tag vocabulary for Vietnam trips.
+
+All LLM extraction and update calls must map to these tags only.
+Never generate free-form synonyms — always pick the closest existing tag.
+"""
+
+PREFERENCE_TAGS: dict[str, list[str]] = {
+    "accommodation": [
+        "eco-lodge",
+        "boutique-hotel",
+        "luxury-resort",
+        "beach-resort",
+        "mountain-stay",
+        "homestay",
+        "guesthouse",
+        "city-hotel",
+        "heritage-hotel",
+        "bungalow",
+        "villa",
+        "capsule-hostel",
+    ],
+    "food": [
+        "street-food",
+        "local-cuisine",
+        "fine-dining",
+        "seafood",
+        "vegetarian-friendly",
+        "night-market",
+        "traditional-dishes",
+        "coffee-culture",
+        "regional-specialties",
+        "fresh-ingredients",
+        "banh-mi-pho",
+        "hotpot",
+        "rooftop-dining",
+    ],
+    "activity": [
+        "cultural-immersion",
+        "nature-trekking",
+        "beach-relaxing",
+        "city-exploring",
+        "adventure-sports",
+        "photography",
+        "history-sites",
+        "ethnic-minority-culture",
+        "boat-tours",
+        "cooking-class",
+        "temple-pagoda",
+        "cycling",
+        "motorbike-touring",
+        "rice-terraces",
+        "cave-exploration",
+        "water-sports",
+        "spa-wellness",
+        "market-visit",
+        "festival-events",
+        "island-hopping",
+        "kayaking",
+        "snorkeling",
+    ],
+    "environment": [
+        "mountain-highland",
+        "coastal-beach",
+        "river-delta",
+        "old-town",
+        "countryside-rural",
+        "island",
+        "forest-jungle",
+        "rice-fields",
+        "urban-city",
+        "floating-village",
+    ],
+    "avoid": [
+        "commercialized",
+        "crowded",
+        "amusement-parks",
+        "overpriced",
+        "tourist-traps",
+        "long-cable-cars",
+        "party-scene",
+        "loud-nightlife",
+        "mass-tourism",
+        "package-tour",
+        "tacky-souvenirs",
+        "far-from-center",
+    ],
+    "pace_style": [
+        "slow-travel",
+        "fast-paced",
+        "off-beaten-path",
+        "popular-highlights",
+        "budget-focused",
+        "comfort-focused",
+        "solo-friendly",
+        "family-friendly",
+        "romantic",
+        "backpacker",
+        "luxury-travel",
+        "sustainable-travel",
+    ],
+}
+
+FLAT_TAG_LIST: list[str] = [
+    tag for tags in PREFERENCE_TAGS.values() for tag in tags
+]
+
+FLAT_TAG_STR: str = ", ".join(FLAT_TAG_LIST)

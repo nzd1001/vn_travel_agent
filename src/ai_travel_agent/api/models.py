@@ -11,6 +11,7 @@ class ChatRequest(BaseModel):
     messages: List[Message]
     itinerary: Optional[str] = None
     session_id: Optional[str] = None
+    trip_id: Optional[str] = None  # set post-plan; enables agent trace loading
 
 
 class TripInfo(BaseModel):
@@ -23,6 +24,7 @@ class TripInfo(BaseModel):
     accommodation: Optional[str] = None
     special_requests: Optional[str] = None
     language: str = "vi"  # "vi" = Vietnamese, "en" = English; detected from chat language
+    origin_city: Optional[str] = None  # departure city; set only when flight is needed
 
 
 class ModificationRequest(BaseModel):

@@ -1,0 +1,24 @@
+- generic [ref=e4]:
+  - paragraph [ref=e5]: Welcome Back
+  - generic [ref=e6]:
+    - heading "Hành Trình" [level=1] [ref=e7]:
+      - text: Hành
+      - emphasis [ref=e8]: Trình
+    - text: AI Travel Companion
+  - generic [ref=e13]:
+    - button "Sign In" [ref=e14] [cursor=pointer]
+    - button "Create Account" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - generic [ref=e17]:
+      - generic [ref=e18]: Email
+      - textbox "Email" [ref=e19]:
+        - /placeholder: you@example.com
+    - generic [ref=e20]:
+      - generic [ref=e21]: Password
+      - textbox "Password" [ref=e22]:
+        - /placeholder: ••••••••
+    - button "Sign In →" [ref=e23] [cursor=pointer]
+  - paragraph [ref=e24]:
+    - text: Don't have an account?
+    - button "Sign up" [ref=e25] [cursor=pointer]
+  - paragraph [ref=e26]: Your journeys. Your preferences. Remembered.

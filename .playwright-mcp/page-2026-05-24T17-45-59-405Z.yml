@@ -1,0 +1,11 @@
+- generic [ref=e4]:
+  - paragraph [ref=e5]: AI Travel Companion
+  - heading "Hành Trình" [level=1] [ref=e6]:
+    - text: Hành
+    - emphasis [ref=e7]: Trình
+  - paragraph [ref=e8]: Discover Vietnam through intelligent, personalised travel planning — crafted just for you.
+  - generic [ref=e9]:
+    - button "Begin Your Journey →" [ref=e10] [cursor=pointer]
+    - paragraph [ref=e11]:
+      - button "Sign in" [ref=e12] [cursor=pointer]
+      - text: to save your trips & get personalised recommendations

@@ -7,8 +7,11 @@ class Activity(BaseModel):
     name: str
     description: str = ""
     address: str = ""
+    lat: Optional[float] = None
+    lng: Optional[float] = None
     cost: str = ""
     travel: str = ""
+    url: str = ""
 
 
 class Section(BaseModel):
@@ -30,8 +33,11 @@ class Accommodation(BaseModel):
     name: str
     price: str = ""
     address: str = ""
+    lat: Optional[float] = None
+    lng: Optional[float] = None
     description: str = ""
     total: str = ""
+    url: str = ""
 
 
 class CostSummary(BaseModel):

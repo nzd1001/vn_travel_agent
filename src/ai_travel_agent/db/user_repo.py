@@ -63,3 +63,34 @@ def update_preferences(db: Session, *, user_id: str, prefs: dict) -> None:
         existing.update(prefs)
         user.preferences_json = existing
         db.commit()
+
+
+def upsert_inferred_profile(db: Session, *, user_id: str, profile: dict) -> None:
+    """Upsert inferred_profile into user_preferences table (raw SQL, Supabase)."""
+    import json as _json
+    import uuid as _uuid
+    from sqlalchemy import text
+    db.execute(
+        text("""
+            INSERT INTO user_preferences (id, user_id, inferred_profile, last_extracted_at)
+            VALUES (:id, :uid, CAST(:profile AS jsonb), now())
+            ON CONFLICT (user_id)
+            DO UPDATE SET
+                inferred_profile = CAST(:profile AS jsonb),
+                last_extracted_at = now()
+        """),
+        {"id": str(_uuid.uuid4()), "uid": user_id, "profile": _json.dumps(profile, ensure_ascii=False)},
+    )
+    db.commit()
+
+
+def get_inferred_profile(db: Session, *, user_id: str) -> dict:
+    """Read inferred_profile from user_preferences. Returns {} if not found."""
+    from sqlalchemy import text
+    row = db.execute(
+        text("SELECT inferred_profile FROM user_preferences WHERE user_id = :uid LIMIT 1"),
+        {"uid": user_id},
+    ).fetchone()
+    if row and row[0]:
+        return dict(row[0])
+    return {}
