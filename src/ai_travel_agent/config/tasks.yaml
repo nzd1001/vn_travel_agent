@@ -168,7 +168,7 @@ synthesize_from_discovery_task:
 
     INPUTS:
       - {discovery_result} — JSON with keys: destination, hotels, activities,
-        attractions, restaurant_brief, flight_brief
+        attractions, restaurants, flights, flight_recommendation
       - {preferences} — user's HITL verdicts (chosen hotel, must-have/interested/skip items)
 
     RULES:
@@ -177,15 +177,18 @@ synthesize_from_discovery_task:
       2. ACTIVITIES: Include items marked "MUST include" and "also interested in".
          Exclude items marked "SKIP". Preserve name, description, duration_hours, area, url.
       3. ATTRACTIONS: Same filtering as activities.
-      4. RESTAURANTS: Include the full restaurant_brief from {discovery_result} as-is.
-      5. FLIGHTS: If flight_brief in {discovery_result} is non-empty, copy it verbatim
-         under "## Flight Options". If empty or missing, omit the section entirely.
+      4. RESTAURANTS: Format the restaurants array grouped by meal_slot (Breakfast / Lunch /
+         Dinner). Each entry: name, cuisine, price_range, area, must_try_dish, url.
+      5. FLIGHTS: If flights array in {discovery_result} is non-empty, format as
+         "## Flight Options" section listing outbound/return flights (airline, flight_number,
+         origin_city origin_time -> destination_city destination_time, duration, stops, price,
+         booking_url). Append flight_recommendation. If flights is empty, omit the section.
       6. Preserve all URLs. Use empty string "" if url is missing.
   expected_output: >
     A structured planning brief in markdown (no code fences):
 
     ## Flight Options
-    [Full flight_brief content verbatim — omit this section if flight_brief is empty]
+    [Outbound/return flights from flights array — omit section if flights is empty]
 
     ## Chosen Hotel
     Name | Price/night | Area | URL
@@ -197,7 +200,7 @@ synthesize_from_discovery_task:
     For each: name, description, duration_hours, area, url, preference (must/interested)
 
     ## Restaurants
-    [Full restaurant_brief content from discovery, grouped by meal type with URLs]
+    [Restaurants from discovery array, grouped by Breakfast/Lunch/Dinner with URLs]
 
     ## Practical Info
     Any relevant travel notes.

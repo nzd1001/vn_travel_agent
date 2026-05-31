@@ -142,11 +142,20 @@ class TripAdvisorDetailsTool(BaseTool):
 
     def _run(self, location_id: str, language: str = "vi", timeout: int = 20) -> str:
         client = TripAdvisorApiClient()
-        data = client.get_json(
-            f"location/{location_id}/details",
-            {"language": language},
-            timeout=timeout,
-        )
+        try:
+            data = client.get_json(
+                f"location/{location_id}/details",
+                {"language": language},
+                timeout=timeout,
+            )
+        except RuntimeError as e:
+            if "404" in str(e) or "101" in str(e):
+                return (
+                    f"ERROR: location_id '{location_id}' not found on TripAdvisor. "
+                    "Use TripAdvisor Location Search first to get a valid location_id, "
+                    "then retry with the id from the search results."
+                )
+            raise
 
         lines = [
             f"Name: {data.get('name', 'N/A')}",
@@ -184,11 +193,19 @@ class TripAdvisorReviewsTool(BaseTool):
 
     def _run(self, location_id: str, language: str = "vi", timeout: int = 20) -> str:
         client = TripAdvisorApiClient()
-        data = client.get_json(
-            f"location/{location_id}/reviews",
-            {"language": language},
-            timeout=timeout,
-        )
+        try:
+            data = client.get_json(
+                f"location/{location_id}/reviews",
+                {"language": language},
+                timeout=timeout,
+            )
+        except RuntimeError as e:
+            if "404" in str(e) or "101" in str(e):
+                return (
+                    f"ERROR: location_id '{location_id}' not found on TripAdvisor. "
+                    "Use TripAdvisor Location Search first to get a valid location_id."
+                )
+            raise
 
         reviews = data.get("data", [])
         lines = [f"Reviews ({len(reviews)} returned):"]
@@ -222,11 +239,19 @@ class TripAdvisorPhotosTool(BaseTool):
 
     def _run(self, location_id: str, language: str = "en", timeout: int = 20) -> str:
         client = TripAdvisorApiClient()
-        data = client.get_json(
-            f"location/{location_id}/photos",
-            {"language": language},
-            timeout=timeout,
-        )
+        try:
+            data = client.get_json(
+                f"location/{location_id}/photos",
+                {"language": language},
+                timeout=timeout,
+            )
+        except RuntimeError as e:
+            if "404" in str(e) or "101" in str(e):
+                return (
+                    f"ERROR: location_id '{location_id}' not found on TripAdvisor. "
+                    "Use TripAdvisor Location Search first to get a valid location_id."
+                )
+            raise
 
         photos = data.get("data", [])
         lines = [f"Photos ({len(photos)} returned):"]

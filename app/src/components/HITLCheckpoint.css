@@ -164,6 +164,15 @@
   background: var(--jade-dim);
 }
 
+.hitl-card__photo {
+  display: block;
+  width: calc(100% + 24px);
+  height: 130px;
+  object-fit: cover;
+  border-radius: 6px 6px 0 0;
+  margin: -12px -12px 10px -12px;
+}
+
 .hitl-card__link {
   font-size: 0.73rem;
   color: var(--text-faint);
@@ -172,6 +181,15 @@
   align-self: flex-start;
 }
 .hitl-card__link:hover { color: var(--gold); }
+
+.hitl-card__maps-link {
+  font-size: 0.73rem;
+  color: #4285f4;
+  text-decoration: none;
+  align-self: flex-start;
+  transition: opacity var(--t);
+}
+.hitl-card__maps-link:hover { opacity: 0.75; }
 
 /* Reaction buttons */
 .hitl-card__reactions {

@@ -12,6 +12,8 @@ class Activity(BaseModel):
     cost: str = ""
     travel: str = ""
     url: str = ""
+    photo_url: Optional[str] = None
+    google_maps_url: Optional[str] = None
 
 
 class Section(BaseModel):

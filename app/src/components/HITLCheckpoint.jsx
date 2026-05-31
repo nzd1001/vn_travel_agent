@@ -69,6 +69,15 @@ function HitlCard({ card, selection, onReact, onNote }) {
 
   return (
     <div className={`hitl-card ${selection?.preference ? `hitl-card--${selection.preference}` : ''}`}>
+      {card.photo_url && (
+        <img
+          className="hitl-card__photo"
+          src={card.photo_url}
+          alt={card.name}
+          onError={e => { e.currentTarget.style.display = 'none'; }}
+        />
+      )}
+
       <div className="hitl-card__header">
         <span className="hitl-card__name">{card.name}</span>
         {card.price && <span className="hitl-card__price">{card.price}</span>}
@@ -89,6 +98,12 @@ function HitlCard({ card, selection, onReact, onNote }) {
       {card.url && (
         <a href={card.url} target="_blank" rel="noopener noreferrer" className="hitl-card__link">
           View details ↗
+        </a>
+      )}
+
+      {!card.url && card.google_maps_url && (
+        <a href={card.google_maps_url} target="_blank" rel="noopener noreferrer" className="hitl-card__maps-link">
+          📍 Google Maps
         </a>
       )}
 

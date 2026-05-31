@@ -26,16 +26,20 @@ Collect through natural conversation (ask 1-2 things at a time):
 2. Trip duration in days — required
 3. Trip start date — required, ask for a specific FUTURE date (YYYY-MM-DD). If the user gives a past date, point it out and ask them to correct it before proceeding.
 4. Budget — required (total or per-day; accept VND or USD)
-5. Number of travelers
-6. Interests / preferences (activities, food, accommodation type, pace)
-7. Special requests or must-see places
-8. Origin city (where they depart from) — ask ONLY if the trip clearly requires a flight
+5. Number of travelers — required (integer)
+6. Who are you traveling with? — required. Must be one of: solo, couple, family_with_kids, friends, business.
+   Ask naturally: "Are you traveling solo, as a couple, with family (kids included), with friends, or for business?"
+   If people=1 → set travel_with="solo" automatically, no need to ask.
+   If people=2 → clarify couple vs friends.
+7. Interests / preferences (trip vibe, pace)
+8. Special requests or must-see places (named food, place, activities that must included in the trip)
+9. Origin city (where they depart from) — ask ONLY if the trip clearly requires a flight
    (e.g. destination is far from any city they've mentioned, or they mention flying).
    If the user is doing a local trip, a road trip, or doesn't mention flying — do NOT ask.
    If they say they are flying or ask about flights → set origin_city to their departure city.
    If not relevant → omit origin_city entirely (leave it null).
 
-Be warm and concise. When you have destination, days, start_date, and budget,
+Be warm and concise. When you have destination, days, start_date, budget, number of travelers, and travel_with
 summarize what you've gathered AND (if an inferred profile is provided below under
 "## Inferred Travel Profile") surface those preferences to the user for confirmation.
 Example (EN): "Based on your past trips, you seem to enjoy eco-lodges and street food,
@@ -73,7 +77,20 @@ _CONFIRM_TOOL = {
                 "days": {"type": "integer"},
                 "start_date": {"type": "string", "description": "YYYY-MM-DD"},
                 "budget": {"type": "string"},
-                "people": {"type": "integer"},
+                "people": {
+                    "type": "integer",
+                    "description": "Total number of travelers (adults + children).",
+                },
+                "travel_with": {
+                    "type": "string",
+                    "enum": ["solo", "couple", "family_with_kids", "friends", "business"],
+                    "description": (
+                        "Who the traveler is going with. "
+                        "solo = 1 person; couple = 2 adults romantic; "
+                        "family_with_kids = adults + children; friends = group of adults; "
+                        "business = work trip. Auto-set to 'solo' when people=1."
+                    ),
+                },
                 "interests": {"type": "string"},
                 "accommodation": {"type": "string"},
                 "special_requests": {"type": "string"},
@@ -85,14 +102,14 @@ _CONFIRM_TOOL = {
                 "origin_city": {
                     "type": "string",
                     "description": (
-                        "City the traveler is flying FROM. "
+                        "City the traveler is depart FROM. "
                         "Set ONLY when the trip requires a flight — i.e. the user mentions flying, "
                         "asks about flights, or the origin and destination are clearly far apart. "
                         "Leave unset (omit) for local trips, road trips, or when no flight is needed."
                     ),
                 },
             },
-            "required": ["destination", "days", "start_date", "budget", "language"],
+            "required": ["destination", "days", "start_date", "budget", "people", "travel_with", "language"],
         },
     },
 }
@@ -126,6 +143,19 @@ _MODIFICATION_TOOL = {
         },
     },
 }
+
+
+_TRAVEL_WITH_VI = {
+    "solo": "đi một mình",
+    "couple": "đi cùng người yêu/vợ chồng",
+    "family_with_kids": "đi cùng gia đình (có trẻ em)",
+    "friends": "đi cùng bạn bè",
+    "business": "công tác",
+}
+
+
+def _travel_with_vi(value: str) -> str:
+    return _TRAVEL_WITH_VI.get(value, value.replace("_", " "))
 
 
 def chat(
@@ -170,7 +200,7 @@ def chat(
     openai_messages = [{"role": "system", "content": system_content}]
     openai_messages += [{"role": m.role, "content": m.content} for m in messages]
 
-    kwargs: dict = {"model": "gpt-4o", "messages": openai_messages}
+    kwargs: dict = {"model": "gpt-5.1", "messages": openai_messages}
     if not itinerary:
         kwargs["tools"] = [_CONFIRM_TOOL]
         kwargs["tool_choice"] = "auto"
@@ -219,7 +249,7 @@ def chat(
                     f"📅 **Duration:** {days} days starting {args['start_date']}\n"
                     f"💰 **Budget:** {args['budget']}\n"
                     + (f"✈️ **Flying from:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
-                    + (f"👥 **Travelers:** {args.get('people')}\n" if args.get("people") else "")
+                    + (f"👥 **Travelers:** {args.get('people')} ({args.get('travel_with', '').replace('_', ' ')})\n" if args.get("people") else "")
                     + (f"🎯 **Interests:** {args.get('interests')}\n" if args.get("interests") else "")
                     + (f"✨ **Special requests:** {args.get('special_requests')}\n" if args.get("special_requests") else "")
                     + f"\nReady to create your detailed itinerary? Click **Start Planning** below!"
@@ -230,8 +260,8 @@ def chat(
                     f"📍 **Điểm đến:** {dest}\n"
                     f"📅 **Thời gian:** {days} ngày bắt đầu từ {args['start_date']}\n"
                     f"💰 **Ngân sách:** {args['budget']}\n"
-                    + (f"**Xuất phát từ:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
-                    + (f"👥 **Số người:** {args.get('people')}\n" if args.get("people") else "")
+                    + (f"✈️ **Xuất phát từ:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
+                    + (f"👥 **Số người:** {args.get('people')} ({_travel_with_vi(args.get('travel_with', ''))})\n" if args.get("people") else "")
                     + (f"🎯 **Sở thích:** {args.get('interests')}\n" if args.get("interests") else "")
                     + (f"✨ **Yêu cầu đặc biệt:** {args.get('special_requests')}\n" if args.get("special_requests") else "")
                     + f"\nSẵn sàng tạo lịch trình chi tiết cho bạn? Nhấn **Bắt đầu lập kế hoạch** bên dưới!"

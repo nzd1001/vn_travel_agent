@@ -1,0 +1,260 @@
+discovery_hotel_task:
+  description: |
+    Research 3-5 diverse hotel options for {destination} over {days} days,
+    total budget {budget}, check-in {start_date}.
+    {profile_hint}
+    {dkb_hint}
+
+    CRITICAL EXECUTION STEPS:
+    1. Parse User Profile: If profile is present above, identify accommodation_preference
+       (boutique, homestay, resort, budget, guesthouse) and special requests (quiet, pool, central).
+    2. Maintain Variety: Ensure 1-2 options match the user's stated preference, but remaining
+       options MUST represent alternative styles — always provide a healthy variety to choose from.
+    3. Tool Execution: Use Booking search tools. Query destination WITHOUT diacritics
+       (e.g. 'Ha Noi' not 'Hà Nội'). Retrieve full booking.com URL, price in {currency},
+       area/district, and star ratings.
+
+    Strict Output Format: Raw JSON array, no markdown fences, no introductory text.
+    Template:
+    [
+      {{
+        "id": "h1",
+        "type": "hotel",
+        "name": "Hotel Name",
+        "price": "X {currency}/night",
+        "rating": 8.5,
+        "area": "District Name",
+        "description": "One sentence: why this matches the user profile or offers a great experience.",
+        "tags": ["pool", "central"],
+        "url": "Verified Booking.com URL"
+      }}
+    ]
+  expected_output: "A clean JSON array containing 3-5 hotel objects."
+
+discovery_activity_task:
+  description: |
+    Research 4-6 distinct activities and experiences in {destination} for a {days}-day trip
+    starting {start_date}.
+    {profile_hint}
+    {dkb_hint}
+
+    DOMAIN CONSTRAINTS:
+    - ACTIVITIES include: local tours, cooking classes, kayaking, traditional workshops,
+      street food tours, boat trips, cyclo rides, bike rides.
+    - EXCLUSIONS: Do NOT classify standalone temples, museums, or historical monuments as
+      activities — those belong to attractions.
+
+    CRITICAL EXECUTION STEPS:
+    1. Profile Mapping: Run the default broad search ('tour experience activity {destination}')
+       to get diverse results. If user interests match any category below, execute one additional
+       targeted search alongside the broad search and include at least 1-2 matching results:
+         adventure / outdoor   -> 'outdoor adventure kayaking trekking {destination}'
+         culture / history     -> 'cultural workshop traditional crafts {destination}'
+         food / gastronomy     -> 'street food cooking class culinary tour {destination}'
+         family / kids         -> 'family friendly activities kids {destination}'
+         art / photography     -> 'photo tour art workshop {destination}'
+       Merge results, deduplicate by name. GOAL: diverse options with guaranteed representation
+       of stated interests — do NOT narrow to only their preference.
+    2. Seasonal Filter: Analyze {start_date} against Vietnamese seasonal weather. Exclude
+       activities unsafe or unavailable that season. If trip is within 14 days of today,
+       invoke OpenWeather once to verify real-time conditions.
+    3. Tool Execution: Use TripAdvisor search + details. Extract exact web_url from details.
+       Do NOT call the reviews API.
+
+    Strict Output Format: Raw JSON array, no markdown wrappers.
+    Template:
+    [
+      {{
+        "id": "act1",
+        "type": "activity",
+        "name": "Experience Name",
+        "description": "What the activity involves and why it is highly rated.",
+        "price": "~X {currency} per person",
+        "area": "Geographic location or pickup district",
+        "tags": ["outdoor", "culinary"],
+        "duration_hours": 3.0,
+        "season_note": "Short note on seasonal suitability for Vietnamese climate.",
+        "url": "tripadvisor.com URL from web_url field in TripAdvisor Details. null if not found. NEVER use blog sites."
+      }}
+    ]
+  expected_output: "A clean JSON array containing 4-6 activity objects."
+
+discovery_attraction_task:
+  description: |
+    Research 5-8 must-visit attractions (places to go and see) in {destination}.
+    {profile_hint}
+    {dkb_hint}
+
+    DOMAIN CONSTRAINTS:
+    - ATTRACTIONS include: temples, pagodas, national parks, historical landmarks, museums,
+      viewpoints, beaches, and historic old towns.
+    - EXCLUSIONS: Do NOT include guided tours or bookable experiences here.
+
+    CRITICAL EXECUTION STEPS:
+    1. Diversity & Profile Mapping: Run the default broad search ('landmarks sights {destination}')
+       to ensure well-known attractions are covered. If user profile contains specific interests,
+       execute one additional targeted search to guarantee 1-2 niche results match:
+         history / heritage    -> 'historical sites heritage museums {destination}'
+         nature / scenery      -> 'natural landmarks parks scenic spots {destination}'
+         spiritual / religion  -> 'temples pagodas sacred sites {destination}'
+         architecture / art    -> 'architecture galleries art {destination}'
+         beach / coastal       -> 'beaches coastal viewpoints {destination}'
+         markets / local life  -> 'markets old town local neighborhood {destination}'
+       Merge results, deduplicate by name. GOAL: broad diverse set with guaranteed representation
+       of stated interests.
+    2. Tool Execution: Query TripAdvisor under 'attractions' category. Extract entry fees,
+       district location, and the official TripAdvisor web_url. Do NOT call the reviews API.
+
+    Strict Output Format: Raw JSON array, no markdown wrappers.
+    Template:
+    [
+      {{
+        "id": "atr1",
+        "type": "attraction",
+        "name": "Attraction Name",
+        "description": "Historical, cultural, or aesthetic significance of the location.",
+        "price": "Free or entry fee in {currency}",
+        "area": "District or zone name",
+        "tags": ["historical", "nature"],
+        "duration_hours": 1.5,
+        "url": "tripadvisor.com URL from web_url field in TripAdvisor Details. null if not found. NEVER use blog sites."
+      }}
+    ]
+  expected_output: "A clean JSON array containing 5-8 attraction objects."
+
+discovery_restaurant_task:
+  description: |
+    Research local dining options in {destination} to cover breakfast, lunch, and dinner across a {days}-day trip. Budget: {budget}.
+    Context: {profile_hint} | {dkb_hint}
+
+    EXECUTION STEPS:
+    1. Serper search "đặc sản {destination}" → identify 5-8 signature local dishes.
+
+    2. For each of the top 3-4 dishes identified in Step 1, call Google Maps Search:
+       - query: the dish name + " " + {destination} (e.g. "bún bò Huế" if destination is Huế)
+       - destination: {destination}
+       - Pick top 2 results per dish (rating >= 3.8, reviews >= 20)
+       - These are local eateries specializing in that dish.
+
+    3. Call Google Maps Search once for famous restaurants:
+       - query: "nhà hàng nổi tiếng {destination}", destination: "{destination}"
+       - Pick top 3-4 by rating — these are well-known dining spots.
+
+    4. Combine Step 2 + Step 3 results. Deduplicate by name.
+       Assign meal_slot (Breakfast/Lunch/Dinner) based on dish type and operating_hours.
+       Apply budget filter: {budget}.
+       If user profile has dietary needs, bias selection accordingly.
+
+    URL RULE: Copy google_maps_url and thumbnail verbatim from Google Maps Search tool output. Never fabricate or construct URLs. If a field is absent from tool output, use null.
+
+    Strict Output Format: Raw JSON array, no markdown wrappers.
+    Template:
+    [
+      {{
+        "id": "res1",
+        "type": "restaurant",
+        "meal_slot": "Breakfast | Lunch | Dinner",
+        "name": "Eatery Name",
+        "cuisine": "Traditional Vietnamese / Seafood / Street food",
+        "must_try_dish": "Signature dish to order here",
+        "price_range": "Estimated cost per person in {currency}",
+        "area": "District or neighborhood name",
+        "url": "copy google_maps_url field verbatim from tool output",
+        "google_maps_url": "copy google_maps_url field verbatim from tool output",
+        "photo_url": "copy thumbnail field verbatim from tool output"
+      }}
+    ]
+  expected_output: "A clean JSON array of restaurant objects covering Breakfast/Lunch/Dinner."
+
+discovery_synthesize_task:
+  description: |
+    Consolidate all research feeds into a single unified DiscoveryResult JSON.
+
+    INPUT DATA VALIDATION:
+    - Review arrays from hotel_task, activity_task, attraction_task, and restaurant_task.
+    - Inspect the optional flight_task JSON output. If it contains data, extract the "flights"
+      array and "recommendation" string. If absent, empty, or contains "NO FLIGHT NEEDED" /
+      "NO_FLIGHTS_FOUND" — set flights to [] and flight_recommendation to "".
+    - Repair any broken JSON syntax, trailing commas, or incomplete fields.
+      Preserve all URL fields intact.
+
+    Strict Output Format: Raw JSON object, no markdown code blocks.
+    Template:
+    {{
+      "destination": "{destination}",
+      "hotels": [hotel array from hotel_task],
+      "activities": [activity array from activity_task],
+      "attractions": [attraction array from attraction_task],
+      "restaurants": [restaurant array from restaurant_task],
+      "flights": [flight array from flight_task flights key, or []],
+      "flight_recommendation": "recommendation string from flight_task, or empty string"
+    }}
+  expected_output: "The master consolidated DiscoveryResult JSON object."
+
+discovery_flight_task:
+  description: |
+    Research flight options from {origin} to {destination} for {days} days
+    starting {start_date}. Budget context: {budget}.
+    {profile_hint}
+
+    PROXIMITY CHECK — use your knowledge to decide if air travel makes sense:
+    Ask yourself: "Is this pair realistically served by a scheduled flight, or is ground
+    transport more practical (under ~150 km, well-connected by bus/train)?"
+    Reference examples of pairs that do NOT need flights (ground transport only):
+      Hanoi <-> Hai Phong (120 km, 2h bus)
+      Hanoi <-> Ninh Binh (90 km, 2h bus)
+      Ho Chi Minh City <-> Vung Tau (120 km, 2h bus)
+      Ho Chi Minh City <-> Can Tho (170 km, 3h bus)
+      Da Nang <-> Hoi An (30 km, 45 min taxi)
+      Da Nang <-> Hue (100 km, 2h bus)
+      Nha Trang <-> Da Lat (135 km, 3h bus)
+    Use this list as a reference, NOT an exhaustive rule. Apply your own geographic knowledge.
+    If '{origin}' == '{destination}' or you judge ground transport is clearly better:
+      Output immediately (no tool calls):
+      {{"flights": [], "recommendation": "NO FLIGHT NEEDED: [reason]. Ground transport recommended."}}
+
+    If flight IS appropriate → you MUST call the Flight Search tool.
+    NEVER say "I cannot use tools" or "tools are not enabled" — tools are always available.
+    If a tool call fails or returns an error, report the error text in recommendation.
+
+    AIRPORT CODE RULE (only if flight is needed):
+    If unsure of any IATA code — Serper search first: "IATA airport code [city name]".
+    Common Vietnam codes (use directly without search):
+      SGN.AIRPORT (Ho Chi Minh City), HAN.AIRPORT (Hanoi), DAD.AIRPORT (Da Nang),
+      CXR.AIRPORT (Nha Trang), PQC.AIRPORT (Phu Quoc), HUI.AIRPORT (Hue), DLI.AIRPORT (Dalat).
+    For all other airports — Serper search first.
+
+    TOOL CALL PLAN (max 3 Flight Search calls):
+    1. Determine origin airport code for {origin}. If unsure — Serper search.
+    2. Determine destination airport code for {destination}. If unsure — Serper search.
+    3. Flight Search ONEWAY: origin -> destination, depart_date={start_date},
+       adults=2, currency={currency}, order_by=BEST, cabin_class=ECONOMY.
+    4. Flight Search ONEWAY (return): destination -> origin,
+       depart_date=trip end ({start_date} + {days} days), same params.
+    5. If domestic connection needed (e.g. international -> SGN -> DAD),
+       one additional Flight Search for that leg only.
+
+    Strict Output Format: Raw JSON object, no markdown, no code fences.
+    Copy logo_url and booking_url verbatim from tool output logo: and book: lines.
+    Template:
+    {{
+      "flights": [
+        {{
+          "id": "f1",
+          "direction": "outbound",
+          "airline": "Airline Name",
+          "flight_number": "VN123",
+          "origin_city": "{origin}",
+          "origin_time": "08:00",
+          "destination_city": "{destination}",
+          "destination_time": "09:10",
+          "duration": "1h10m",
+          "stops": 0,
+          "price": "X {currency}",
+          "logo_url": "https://logo-url-from-tool-output",
+          "booking_url": "https://booking-url-from-tool-output"
+        }}
+      ],
+      "recommendation": "One sentence: best combination and why."
+    }}
+  expected_output: "A raw JSON object with a flights array and a recommendation string."

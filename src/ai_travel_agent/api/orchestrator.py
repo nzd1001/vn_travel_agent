@@ -14,8 +14,10 @@ from pathlib import Path
 
 from ai_travel_agent.api.orchestrator_models import (
     DiscoveryResult,
+    FlightCard,
     HitlCard,
     PreferencePacket,
+    RestaurantCard,
     TaskPacket,
 )
 from ai_travel_agent.db.database import SessionLocal
@@ -188,13 +190,21 @@ class TravelOrchestrator:
 
             discovery = self._parse_discovery_result(str(result), task_packet.destination)
 
-            # Defense: inject flight_brief directly from task output in case
-            # the synthesizer LLM failed to embed the multi-line markdown string.
+            # Defense: if synthesizer failed to parse flight JSON, inject directly from task output.
             flight_task = getattr(disc_crew, '_flight_task', None)
-            if flight_task and getattr(flight_task, 'output', None):
+            if flight_task and getattr(flight_task, 'output', None) and not discovery.flights:
                 raw = (getattr(flight_task.output, 'raw', '') or '').strip()
                 if raw and 'NO FLIGHT NEEDED' not in raw and 'NO_FLIGHTS_FOUND' not in raw:
-                    discovery.flight_brief = raw
+                    try:
+                        flight_data = json.loads(_extract_json(raw))
+                        if isinstance(flight_data, dict):
+                            discovery.flights = [
+                                self._coerce_flight(f, f"f{i}")
+                                for i, f in enumerate(flight_data.get("flights", []), 1)
+                            ]
+                            discovery.flight_recommendation = flight_data.get("recommendation", "")
+                    except Exception:
+                        pass
 
             with SessionLocal() as db:
                 set_discovery_result(db, trip_id=trip_id, discovery_result=discovery.model_dump())
@@ -215,18 +225,65 @@ class TravelOrchestrator:
                 hotels = [self._coerce_card(c, "hotel", f"h{i}") for i, c in enumerate(data.get("hotels", []), 1)]
                 activities = [self._coerce_card(c, "activity", f"a{i}") for i, c in enumerate(data.get("activities", []), 1)]
                 attractions = [self._coerce_card(c, "attraction", f"t{i}") for i, c in enumerate(data.get("attractions", []), 1)]
+                restaurants = [self._coerce_restaurant(c, f"res{i}") for i, c in enumerate(data.get("restaurants", []), 1)]
+                flights = [self._coerce_flight(c, f"f{i}") for i, c in enumerate(data.get("flights", []), 1)]
+                activities = self._enrich_missing_urls(activities, destination)
+                attractions = self._enrich_missing_urls(attractions, destination)
+                restaurants = self._enrich_restaurant_urls(restaurants, destination)
                 return DiscoveryResult(
                     destination=data.get("destination", destination),
                     hotels=hotels,
                     activities=activities,
                     attractions=attractions,
-                    restaurant_brief=data.get("restaurant_brief", ""),
-                    flight_brief=data.get("flight_brief", ""),
+                    restaurants=restaurants,
+                    flights=flights,
+                    flight_recommendation=data.get("flight_recommendation", ""),
                 )
         except Exception:
             pass
         # Fallback — return empty discovery so HITL can still proceed
         return DiscoveryResult(destination=destination)
+
+    def _enrich_missing_urls(self, cards: list, destination: str) -> list:
+        """For activities/attractions lacking a TripAdvisor URL, fetch photo + maps link from SerpAPI."""
+        from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
+        for card in cards:
+            if card.url:
+                continue  # TripAdvisor URL present — skip
+            result = serpapi_maps_search(card.name, destination)
+            if result:
+                card.photo_url = result.get("thumbnail")
+                place_id = result.get("place_id")
+                if place_id:
+                    card.google_maps_url = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+        return cards
+
+    _ALLOWED_URL_DOMAINS = {"tripadvisor.com", "tripadvisor.vn", "google.com"}
+
+    def _validate_place_url(self, url: str | None) -> str | None:
+        """Accept only TripAdvisor or Google Maps URLs. Reject blogs/travel sites."""
+        if not url:
+            return None
+        try:
+            from urllib.parse import urlparse
+            domain = urlparse(url).netloc.lower().lstrip("www.")
+            if any(domain.endswith(d) for d in self._ALLOWED_URL_DOMAINS):
+                return url
+        except Exception:
+            pass
+        return None
+
+    def _validate_photo_url(self, url: str | None) -> str | None:
+        """Accept only known-public photo CDN URLs. Rejects lh5/AF1Qip (requires auth)."""
+        if not url:
+            return None
+        if "lh3.googleusercontent.com/gps-cs-s/" in url:
+            return url
+        if "serpapi.com/images/" in url:
+            return url
+        if "media-cdn.tripadvisor.com" in url or "dynamic-media-cdn.tripadvisor.com" in url:
+            return url
+        return None
 
     def _coerce_card(self, item: dict, card_type: str, fallback_id: str) -> HitlCard:
         return HitlCard(
@@ -240,7 +297,93 @@ class TravelOrchestrator:
             tags=item.get("tags", []),
             duration_hours=item.get("duration_hours"),
             season_note=item.get("season_note"),
-            url=item.get("url"),
+            url=self._validate_place_url(item.get("url")),
+        )
+
+    def _coerce_restaurant(self, item: dict, fallback_id: str) -> RestaurantCard:
+        raw_url = item.get("url") or item.get("google_maps_url") or ""
+        return RestaurantCard(
+            id=str(item.get("id", fallback_id)),
+            meal_slot=str(item.get("meal_slot", "")),
+            name=str(item.get("name", "Unknown")),
+            cuisine=str(item.get("cuisine", "")),
+            must_try_dish=str(item.get("must_try_dish", "")),
+            price_range=str(item.get("price_range", "")),
+            area=str(item.get("area", "")),
+            url=str(raw_url),
+            photo_url=self._validate_photo_url(item.get("photo_url")),
+            google_maps_url=self._validate_place_url(item.get("google_maps_url") or raw_url or None),
+        )
+
+    def _inject_restaurant_media(self, itinerary_json: dict, discovery_result: dict) -> dict:
+        """Inject photo_url + google_maps_url from RestaurantCards into matching itinerary activities."""
+        restaurants = discovery_result.get("restaurants", [])
+        if not restaurants:
+            return itinerary_json
+        # Build lookup: lowercased name → restaurant dict
+        lookup = {r["name"].lower(): r for r in restaurants if r.get("name")}
+        for day in itinerary_json.get("days", []):
+            for section in day.get("sections", []):
+                for activity in section.get("activities", []):
+                    act_name = activity.get("name", "").lower()
+                    if not act_name:
+                        continue
+                    match = None
+                    # Exact or substring match
+                    if act_name in lookup:
+                        match = lookup[act_name]
+                    else:
+                        for rest_name, rest in lookup.items():
+                            if act_name in rest_name or rest_name in act_name:
+                                match = rest
+                                break
+                    if match:
+                        if match.get("photo_url") and not activity.get("photo_url"):
+                            activity["photo_url"] = match["photo_url"]
+                        if match.get("google_maps_url"):
+                            activity["google_maps_url"] = match["google_maps_url"]
+                            # Overwrite hallucinated/CID url with verified place_id URL
+                            activity["url"] = match["google_maps_url"]
+        return itinerary_json
+
+    def _enrich_restaurant_urls(self, restaurants: list, destination: str) -> list:
+        """Fetch SerpAPI data for restaurants missing valid photo_url or place_id google_maps_url."""
+        import logging
+        _log = logging.getLogger(__name__)
+        from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
+        for card in restaurants:
+            has_valid_photo = bool(card.photo_url)
+            has_place_id_url = card.google_maps_url and "place_id" in card.google_maps_url
+            if has_valid_photo and has_place_id_url:
+                continue
+            result = serpapi_maps_search(card.name, destination)
+            if not result:
+                _log.warning("[enrich_restaurant] no SerpAPI result for %r — CID/photo not fixed", card.name)
+                continue
+            if not has_valid_photo:
+                card.photo_url = self._validate_photo_url(result.get("thumbnail"))
+            if not has_place_id_url:
+                place_id = result.get("place_id")
+                if place_id:
+                    card.google_maps_url = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+                    card.url = card.google_maps_url
+        return restaurants
+
+    def _coerce_flight(self, item: dict, fallback_id: str) -> FlightCard:
+        return FlightCard(
+            id=str(item.get("id", fallback_id)),
+            direction=str(item.get("direction", "outbound")),
+            airline=str(item.get("airline", "")),
+            flight_number=str(item.get("flight_number", "")),
+            origin_city=str(item.get("origin_city", "")),
+            origin_time=str(item.get("origin_time", "")),
+            destination_city=str(item.get("destination_city", "")),
+            destination_time=str(item.get("destination_time", "")),
+            duration=str(item.get("duration", "")),
+            stops=int(item.get("stops", 0)),
+            price=str(item.get("price", "")),
+            logo_url=str(item.get("logo_url", "")),
+            booking_url=str(item.get("booking_url", "")),
         )
 
     # ── PLANNING PHASE ──────────────────────────────────────────────────────
@@ -300,6 +443,8 @@ class TravelOrchestrator:
 
             json_path = Path("exports/travel_itinerary.json")
             itinerary_json = json.loads(json_path.read_text(encoding="utf-8"))
+            itinerary_json = self._inject_restaurant_media(itinerary_json, disc_result_raw)
+            json_path.write_text(json.dumps(itinerary_json, ensure_ascii=False, indent=2), encoding="utf-8")
 
             from ai_travel_agent.api.server import itinerary_json_to_markdown
             itinerary_md = itinerary_json_to_markdown(itinerary_json)
@@ -477,11 +622,11 @@ def _write_discovery_to_dkb(destination: str, discovery: "DiscoveryResult") -> N
                 source="tripadvisor_crew",
                 ttl_days=60,
             )
-        if discovery.restaurant_brief:
+        if discovery.restaurants:
             store.write(
                 destination=destination,
                 category="cuisine",
-                content={"restaurant_brief": discovery.restaurant_brief},
+                content={"restaurants": [r.model_dump() for r in discovery.restaurants]},
                 source="restaurant_crew",
                 ttl_days=90,
             )

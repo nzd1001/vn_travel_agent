@@ -165,12 +165,14 @@ function isLogoUrl(url) {
 
 function ActivityCard({ activity }) {
   const logoUrl  = isLogoUrl(activity.url) ? activity.url : null;
-  const linkUrl  = !logoUrl && activity.url ? activity.url : null;
+  const linkUrl  = !logoUrl && (activity.google_maps_url || activity.url) ? (activity.google_maps_url || activity.url) : null;
 
   const [imgUrl, setImgUrl] = useState(undefined); // undefined = loading, null = not found
   const isFree = /^free$/i.test((activity.cost ?? '').trim());
 
   useEffect(() => {
+    // Use pre-fetched photo_url (restaurants from SerpAPI) — skip TripAdvisor call
+    if (activity.photo_url) { setImgUrl(activity.photo_url); return; }
     // Skip TripAdvisor photo fetch for flight cards — use logo instead
     if (logoUrl) { setImgUrl(null); return; }
     let cancelled = false;
@@ -178,7 +180,7 @@ function ActivityCard({ activity }) {
       if (!cancelled) setImgUrl(url);
     });
     return () => { cancelled = true; };
-  }, [activity.name, logoUrl]);
+  }, [activity.name, activity.photo_url, logoUrl]);
 
   return (
     <div className="itin-card">
@@ -217,7 +219,19 @@ function ActivityCard({ activity }) {
               rel="noopener noreferrer"
               className="itin-card__link"
             >
-              View ↗
+              {activity.google_maps_url ? '📍 Google Maps' : 'View ↗'}
+            </a>
+          )}
+          {!linkUrl && (activity.name || activity.address) && (
+            <a
+              href={`https://www.google.com/maps/search/${encodeURIComponent(
+                [activity.name, activity.address].filter(Boolean).join(' ')
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="itin-card__link"
+            >
+              📍 Maps
             </a>
           )}
         </div>

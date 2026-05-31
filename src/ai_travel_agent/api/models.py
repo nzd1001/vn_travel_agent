@@ -20,6 +20,7 @@ class TripInfo(BaseModel):
     start_date: str  # YYYY-MM-DD
     budget: str
     people: Optional[int] = None
+    travel_with: Optional[str] = None  # solo | couple | family_with_kids | friends | business
     interests: Optional[str] = None
     accommodation: Optional[str] = None
     special_requests: Optional[str] = None

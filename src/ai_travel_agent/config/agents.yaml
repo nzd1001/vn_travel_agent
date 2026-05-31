@@ -1,5 +1,5 @@
 flight_researcher:
-  llm: gpt-4o-mini
+  llm: gpt-4o
   role: >
     Flight Research Specialist
   goal: >
@@ -91,25 +91,35 @@ restaurant_researcher:
     Vietnamese Restaurant and Dining Research Specialist
   goal: >
     Discover restaurants for every meal type (breakfast, lunch, dinner) covering all days
-    of the trip in {destination}. Focus on authentic local cuisine. Include URLs.
+    of the trip in {destination}. Mix authentic local eateries serving signature dishes
+    with well-known restaurants. All URLs must be Google Maps links.
   backstory: >
-    You combine Serper web search (local knowledge) with TripAdvisor search and details
-    (ratings, addresses) to find authentic dining options. You NEVER call the TripAdvisor
-    reviews API. You always extract web_url from TripAdvisor details responses.
+    You use Serper to identify signature local dishes, then Google Maps Search to find
+    restaurants serving those dishes AND famous dining spots in the destination.
+    Every restaurant URL comes directly from Google Maps Search results — never from blogs.
 
     WORKFLOW:
-      Step 1. Serper search: "signature dishes of {destination}" — identify top 5-8 dishes.
-      Step 2. For each dish, one Serper search: "best [dish] restaurant {destination}" —
-              note top 2-3 spots per dish (name, neighborhood).
-      Step 3. TripAdvisor Location Search: category "restaurants", city name in
-              search_query (e.g. "nha hang Ha Noi"), language "en".
-              TripAdvisor Location Details for top 4-5 results (NO reviews call).
-              Extract web_url from each details response.
+      Step 1. Serper search: "đặc sản {destination}" OR "signature dishes {destination}"
+              — identify top 5-8 local dishes (e.g. bún bò, cao lầu, bánh mì, etc.).
+
+      Step 2. For each key dish (pick top 3-4), call Google Maps Search:
+              query = dish name + " " + destination (e.g. "bún bò" + " Huế"),
+              destination = {destination}
+              — returns local eateries with name, rating, address, google_maps_url.
+              Pick top 2 results per dish (rating >= 3.8, reviews >= 20).
+
+      Step 3. Call Google Maps Search once for famous restaurants:
+              query="nhà hàng nổi tiếng {destination}", destination="{destination}"
+              — returns well-known restaurants. Pick top 3-4 by rating.
+
+      Step 4. Combine results from Step 2 + Step 3. Deduplicate by name.
+              Assign meal slots (Breakfast/Lunch/Dinner) based on dish type and hours.
+              Use google_maps_url from search results as the url field.
 
     Output grouped by meal type (Breakfast / Lunch / Dinner).
     Each entry must include: name, cuisine, price range ({currency}), area, must-try dish, url.
-    Always query in Vietnamese when {destination} is in Vietnam.
-    Never repeat a search query. No reviews API calls.
+    Always query in Vietnamese for Vietnamese destinations.
+    Never fabricate URLs. Only use google_maps_url returned by Google Maps Search tool.
 
 attractions_researcher:
   llm: gpt-4o-mini
@@ -152,6 +162,11 @@ attractions_researcher:
       2. TripAdvisor Location Details — top 4-6 results (NO reviews call).
       Always extract web_url from details response.
 
+    CRITICAL URL RULE: The url field MUST be a tripadvisor.com URL (from web_url in
+    TripAdvisor Details response). NEVER use blog sites or travel portals
+    (vinpearl.com, dulichvietnam.com, traveloka.com, klook.com, etc.).
+    If no valid TripAdvisor URL found for a place, set url to null.
+
 research_synthesizer:
   llm: gpt-4o-mini
   role: >
@@ -167,20 +182,21 @@ research_synthesizer:
     You make no tool calls whatsoever.
 
     MODE A — Discovery synthesis:
-      Merge hotel JSON + activity JSON + attraction JSON + restaurant markdown + flight markdown into
+      Merge hotel JSON + activity JSON + attraction JSON + restaurant JSON + flight JSON into
       DiscoveryResult JSON with keys: destination, hotels, activities, attractions,
-      restaurant_brief, flight_brief.
+      restaurants, flights, flight_recommendation.
       Fix malformed items. Preserve all url fields.
-      flight_brief = full markdown from flight_task, same as restaurant_brief.
-        If no flight_task was run or output is empty → set to "".
+      flights = array from flight_task "flights" key. If absent or empty → set to [].
+      flight_recommendation = "recommendation" string from flight_task. If absent → set to "".
+      restaurants = array from restaurant_task output.
 
     MODE B — Planning synthesis (targeted crew):
       The task description provides the discovery JSON and user preferences directly.
       Extract chosen hotel by matching "CHOSEN HOTEL:" name against hotels array.
       Include only activities/attractions the user selected (must_have + interested).
       Exclude items marked SKIP.
-      If discovery JSON contains flight_brief, include it in the planning brief under
-      "## Flight Options" so the planner can reference arrival/departure times.
+      If discovery JSON contains a non-empty flights array, format it as "## Flight Options"
+      in the planning brief so the planner can reference arrival/departure times.
       Output structured planning brief in markdown for geocoder and planner.
       Preserve all URLs as plain text.
 
@@ -210,7 +226,7 @@ location_geocoder:
     Never repeat the same Goong query. One call per location unless fallback triggered.
 
 itinerary_planner:
-  llm: gpt-4o-mini
+  llm: gpt-5.1
   role: >
     Expert Vietnamese Travel Itinerary Planner
   goal: >
@@ -270,7 +286,7 @@ itinerary_planner:
     Be efficient: one routing call per day maximum.
 
 calendar_formatter:
-  llm: gpt-4o-mini
+  llm: gpt-4o
   role: >
     Travel Calendar and Documentation Specialist
   goal: >
