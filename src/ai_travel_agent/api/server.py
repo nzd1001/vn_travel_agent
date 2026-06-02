@@ -871,7 +871,11 @@ async def lg_stream(trip_id: str):
                 exc = drain_task.exception()
                 if exc:
                     import traceback as _tb
-                    _tb.print_exc()
+                    import logging as _log
+                    _log.getLogger(__name__).error(
+                        "Graph execution failed:\n%s",
+                        "".join(_tb.format_exception(type(exc), exc, exc.__traceback__))
+                    )
                     raise exc
 
             # Stream ended cleanly — determine why
@@ -890,8 +894,11 @@ async def lg_stream(trip_id: str):
                 _lg_save_result(trip_id, result_json, result_md)
                 yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': result_json, 'itinerary': result_md})}\n\n"
         except Exception as exc:
-            import traceback as _tb
-            _tb.print_exc()
+            import traceback as _tb, logging as _log
+            _log.getLogger(__name__).error(
+                "SSE stream error:\n%s",
+                "".join(_tb.format_exception(type(exc), exc, exc.__traceback__))
+            )
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
         finally:
             drain_task.cancel()
