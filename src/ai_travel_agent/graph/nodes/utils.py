@@ -1,5 +1,6 @@
 # src/ai_travel_agent/graph/nodes/utils.py
 import logging
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
@@ -7,22 +8,32 @@ from langchain_core.tools import StructuredTool
 
 log = logging.getLogger(__name__)
 
+# OpenAI requires tool names matching ^[a-zA-Z0-9_-]+$
+_TOOL_NAME_RE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+def _safe_tool_name(name: str) -> str:
+    """Replace characters disallowed by OpenAI tool name spec with underscores."""
+    return _TOOL_NAME_RE.sub("_", name)
+
 
 def wrap_for_bind(tool: Any) -> StructuredTool:
     """Convert a CrewAI BaseTool to a LangChain StructuredTool for use with bind_tools().
 
     CrewAI's BaseTool is not a subclass of langchain_core BaseTool.
-    This wrapper exposes the same schema so the LLM can generate tool calls,
-    while execution still routes back to the original _run() method.
+    Tool names are sanitized to satisfy OpenAI's ^[a-zA-Z0-9_-]+$ requirement
+    (e.g. "Booking Search Locations" -> "Booking_Search_Locations").
+    Execution still routes back to the original _run() method.
     """
     captured = tool
+    safe_name = _safe_tool_name(tool.name)
 
     def _invoke(**kwargs: Any) -> str:
         return str(captured._run(**kwargs))
 
     return StructuredTool.from_function(
         func=_invoke,
-        name=tool.name,
+        name=safe_name,
         description=tool.description,
         args_schema=tool.args_schema,
         return_direct=False,
@@ -34,11 +45,13 @@ def bind_crewai_tools(llm: Any, tools: list) -> tuple[Any, dict[str, Any]]:
 
     Returns:
         bound_llm: LLM with tool schemas attached.
-        tool_map: dict of tool.name → original CrewAI tool (for execution).
+        tool_map: dict of sanitized_name → original CrewAI tool (for execution).
+                  Keys match what the LLM returns in tool_call["name"].
     """
     lc_tools = [wrap_for_bind(t) for t in tools]
     bound_llm = llm.bind_tools(lc_tools)
-    tool_map = {t.name: t for t in tools}
+    # Key by sanitized name so run_react_loop lookup matches LLM's tool_call["name"]
+    tool_map = {_safe_tool_name(t.name): t for t in tools}
     return bound_llm, tool_map
 
 
