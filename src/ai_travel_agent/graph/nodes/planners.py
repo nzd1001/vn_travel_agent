@@ -173,6 +173,11 @@ def _build_planner_task(state: TravelState) -> str:
         "- Assign restaurants from the restaurant list to Lunch and Dinner sections.\n"
         "- Fill Evening with items from evening_pool if available.\n"
         f"- All text in {language}. All costs in {currency}.\n"
+        "- COORDINATES: For every activity, copy lat/lng exactly from its source:\n"
+        "    Morning/Afternoon activities: copy coordinates[0] → lat, coordinates[1] → lng from the skeleton slot.\n"
+        "    Lunch/Dinner activities: copy lat/lng from the RESTAURANTS data.\n"
+        "    Hotel (accommodation): use the HOTEL lat/lng above.\n"
+        "    Never leave lat/lng as null if the source has coordinates.\n"
         "- Include url field for every activity (copy from skeleton or use empty string).\n"
         "- Output ONLY valid JSON matching the ItineraryJSON schema. No markdown fences.\n"
     )
@@ -202,6 +207,15 @@ async def planner_node(state: TravelState) -> dict:
 
 # ── Finalize node (pure Python) ───────────────────────────────────────────────
 
+# Maps section label (EN or VI) to ILP skeleton slot key
+_SECTION_TO_SLOT = {
+    "morning": "Morning",
+    "afternoon": "Afternoon",
+    "buổi sáng": "Morning",
+    "buổi chiều": "Afternoon",
+}
+
+
 def _inject_coords_from_skeleton(
     itinerary_json: dict,
     skeleton: dict,
@@ -209,22 +223,20 @@ def _inject_coords_from_skeleton(
     hotel_lat: float,
     hotel_lng: float,
 ) -> dict:
-    """Back-fill lat/lng from skeleton + restaurant data into itinerary activities."""
-    coord_lookup: dict[str, tuple[float, float]] = {}
-    for day_data in skeleton.values():
-        for slot_name, slot in day_data.items():
-            if slot_name == "Evening" or not isinstance(slot, dict):
-                continue
-            if slot.get("status") in ("FREE_TIME", "DYNAMIC_NIGHT_SLOT"):
-                coord_lookup["free_time"] = (hotel_lat, hotel_lng)
-                continue
-            name = (slot.get("attraction_name") or "").strip().lower()
-            coords = slot.get("coordinates")
-            if name and coords and len(coords) == 2:
-                coord_lookup[name] = (float(coords[0]), float(coords[1]))
+    """Inject lat/lng into itinerary activities.
+
+    Attractions (Morning/Afternoon sections): slot-position lookup from ILP skeleton.
+      Day_N + section label → skeleton[Day_N][Morning|Afternoon].coordinates
+      No name matching — skeleton coords are authoritative regardless of how planner named the activity.
+
+    Restaurants (Lunch/Dinner sections): name match against restaurant_node JSON.
+      Skeleton has no Lunch/Dinner slots, so slot-position can't help here.
+    """
+    # ── Restaurant name → coords from restaurant_node output ─────────────────
+    restaurant_lookup: dict[str, tuple[float, float]] = {}
     try:
-        restaurants = json.loads(restaurants_json_str)
-        for day_meals in restaurants.values():
+        restaurants_data = json.loads(restaurants_json_str)
+        for day_meals in restaurants_data.values():
             if not isinstance(day_meals, dict):
                 continue
             for meal in day_meals.values():
@@ -233,27 +245,54 @@ def _inject_coords_from_skeleton(
                 name = (meal.get("name") or "").strip().lower()
                 lat, lng = meal.get("lat"), meal.get("lng")
                 if name and lat is not None and lng is not None:
-                    coord_lookup[name] = (float(lat), float(lng))
+                    restaurant_lookup[name] = (float(lat), float(lng))
     except Exception:
         pass
 
-    def _find(act_name: str) -> tuple[float, float] | None:
+    def _restaurant_coords(act_name: str) -> tuple[float, float] | None:
         key = act_name.strip().lower()
-        if key in coord_lookup:
-            return coord_lookup[key]
-        for stored, coords in coord_lookup.items():
+        if key in restaurant_lookup:
+            return restaurant_lookup[key]
+        for stored, coords in restaurant_lookup.items():
             if stored in key or key in stored:
                 return coords
         return None
 
+    def _skeleton_coords(day_number: int, section_label: str) -> tuple[float, float] | None:
+        slot_key = _SECTION_TO_SLOT.get(section_label.strip().lower())
+        if not slot_key:
+            return None
+        slot = skeleton.get(f"Day_{day_number}", {}).get(slot_key, {})
+        if not isinstance(slot, dict):
+            return None
+        if slot.get("status") in ("FREE_TIME", "DYNAMIC_NIGHT_SLOT"):
+            return (hotel_lat, hotel_lng)
+        coords = slot.get("coordinates")
+        if coords and len(coords) == 2:
+            return (float(coords[0]), float(coords[1]))
+        return None
+
+    injected = 0
     for day in itinerary_json.get("days", []):
+        day_num = day.get("number", 0)
         for section in day.get("sections", []):
+            label = section.get("label", "")
+            slot_key = _SECTION_TO_SLOT.get(label.strip().lower())
             for activity in section.get("activities", []):
                 if activity.get("lat") and activity.get("lng"):
                     continue
-                found = _find(activity.get("name", ""))
-                if found:
-                    activity["lat"], activity["lng"] = found
+                if slot_key:
+                    # Morning/Afternoon: use skeleton slot coords directly
+                    coords = _skeleton_coords(day_num, label)
+                else:
+                    # Lunch/Dinner/Evening: name-match against restaurant JSON
+                    coords = _restaurant_coords(activity.get("name", ""))
+                if coords:
+                    activity["lat"], activity["lng"] = coords
+                    injected += 1
+
+    log.info("_inject_coords: %d activities got lat/lng (restaurants lookup: %d entries)",
+             injected, len(restaurant_lookup))
     return itinerary_json
 
 
