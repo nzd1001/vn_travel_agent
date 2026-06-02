@@ -113,6 +113,11 @@ class SerpApiMapsSearchTool(BaseTool):
             "gl": "vn",
         }
         if ll:
+            # SerpAPI requires @lat,lng,zoom — normalize if LLM omits @ or zoom
+            if not ll.startswith("@"):
+                ll = f"@{ll}"
+            if not ll.rstrip().endswith("z"):
+                ll = f"{ll},14z"
             params["ll"] = ll
 
         try:
