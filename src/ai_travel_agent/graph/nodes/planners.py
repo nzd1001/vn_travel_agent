@@ -161,11 +161,23 @@ def _build_planner_task(state: TravelState) -> str:
     restaurants_str = state.get("restaurant_result", "{}")
     evening_str = json.dumps(state.get("evening_pool", []), ensure_ascii=False)
 
+    # Include flight info if discovery found flights
+    disc = state.get("discovery_result", {})
+    flights = disc.get("flights", [])
+    flight_rec = disc.get("flight_recommendation", "")
+    flight_section = ""
+    if flights:
+        flight_section = (
+            f"FLIGHTS:\n{json.dumps(flights, ensure_ascii=False)}\n"
+            f"Recommendation: {flight_rec}\n\n"
+        )
+
     return (
         f"Create a complete {tp['days']}-day itinerary for {tp['destination']}.\n"
         f"Start date: {tp['start_date']}. Language: {language}. Currency: {currency}.\n\n"
         f"HOTEL: {hotel_name} (lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f})\n\n"
-        f"DAY SKELETON (attraction assignments from OR-Tools):\n{skeleton_str[:2000]}\n\n"
+        + (flight_section if flight_section else "")
+        + f"DAY SKELETON (attraction assignments from OR-Tools):\n{skeleton_str[:2000]}\n\n"
         f"RESTAURANTS:\n{restaurants_str[:2000]}\n\n"
         f"EVENING POOL (Night attractions):\n{evening_str[:500]}\n\n"
         "Rules:\n"
@@ -173,6 +185,9 @@ def _build_planner_task(state: TravelState) -> str:
         "- Assign restaurants from the restaurant list to Lunch and Dinner sections.\n"
         "- Fill Evening with items from evening_pool if available.\n"
         f"- All text in {language}. All costs in {currency}.\n"
+        "- FLIGHTS: If a FLIGHTS section is present above, add a flight activity block on Day 1\n"
+        "  (arrival) and the last day (departure). Adjust Day 1 morning if flight arrives afternoon/evening.\n"
+        "  Compress last-day activities if departure is before noon.\n"
         "- COORDINATES: For every activity, copy lat/lng exactly from its source:\n"
         "    Morning/Afternoon activities: copy coordinates[0] → lat, coordinates[1] → lng from the skeleton slot.\n"
         "    Lunch/Dinner activities: copy lat/lng from the RESTAURANTS data.\n"
