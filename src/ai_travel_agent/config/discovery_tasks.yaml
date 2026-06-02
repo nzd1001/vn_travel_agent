@@ -45,21 +45,17 @@ discovery_activity_task:
       activities — those belong to attractions.
 
     CRITICAL EXECUTION STEPS:
-    1. Profile Mapping: Run the default broad search ('tour experience activity {destination}')
-       to get diverse results. If user interests match any category below, execute one additional
-       targeted search alongside the broad search and include at least 1-2 matching results:
+    1. Profile Mapping: Call Google Maps Search with broad query 'tour experience activity {destination}'.
+       If user interests match any category below, execute one additional targeted search:
          adventure / outdoor   -> 'outdoor adventure kayaking trekking {destination}'
          culture / history     -> 'cultural workshop traditional crafts {destination}'
          food / gastronomy     -> 'street food cooking class culinary tour {destination}'
          family / kids         -> 'family friendly activities kids {destination}'
          art / photography     -> 'photo tour art workshop {destination}'
-       Merge results, deduplicate by name. GOAL: diverse options with guaranteed representation
-       of stated interests — do NOT narrow to only their preference.
-    2. Seasonal Filter: Analyze {start_date} against Vietnamese seasonal weather. Exclude
-       activities unsafe or unavailable that season. If trip is within 14 days of today,
-       invoke OpenWeather once to verify real-time conditions.
-    3. Tool Execution: Use TripAdvisor search + details. Extract exact web_url from details.
-       Do NOT call the reviews API.
+       Merge results, deduplicate by name. Pick top 4-6 by rating (>= 3.8).
+    2. Seasonal Filter: Exclude activities unsafe for the season of {start_date}.
+    3. For each result, copy gps_coordinates (lat/lng), thumbnail (photo_url),
+       google_maps_url VERBATIM from tool output. Infer time_restriction per agent rules.
 
     Strict Output Format: Raw JSON array, no markdown wrappers.
     Template:
@@ -74,10 +70,15 @@ discovery_activity_task:
         "tags": ["outdoor", "culinary"],
         "duration_hours": 3.0,
         "season_note": "Short note on seasonal suitability for Vietnamese climate.",
-        "url": "tripadvisor.com URL from web_url field in TripAdvisor Details. null if not found. NEVER use blog sites."
+        "time_restriction": "Day",
+        "lat": 21.0285,
+        "lng": 105.8542,
+        "photo_url": "lh3.googleusercontent.com thumbnail or null",
+        "google_maps_url": "https://www.google.com/maps/place/?q=place_id:ChIJ...",
+        "url": "same as google_maps_url"
       }}
     ]
-  expected_output: "A clean JSON array containing 4-6 activity objects."
+  expected_output: "A clean JSON array containing 4-6 activity objects with lat/lng/time_restriction/photo_url."
 
 discovery_attraction_task:
   description: |
@@ -91,19 +92,17 @@ discovery_attraction_task:
     - EXCLUSIONS: Do NOT include guided tours or bookable experiences here.
 
     CRITICAL EXECUTION STEPS:
-    1. Diversity & Profile Mapping: Run the default broad search ('landmarks sights {destination}')
-       to ensure well-known attractions are covered. If user profile contains specific interests,
-       execute one additional targeted search to guarantee 1-2 niche results match:
+    1. Diversity & Profile Mapping: Call Google Maps Search with 'landmarks sights {destination}'.
+       If user profile has specific interests, add one more targeted search:
          history / heritage    -> 'historical sites heritage museums {destination}'
          nature / scenery      -> 'natural landmarks parks scenic spots {destination}'
          spiritual / religion  -> 'temples pagodas sacred sites {destination}'
          architecture / art    -> 'architecture galleries art {destination}'
          beach / coastal       -> 'beaches coastal viewpoints {destination}'
          markets / local life  -> 'markets old town local neighborhood {destination}'
-       Merge results, deduplicate by name. GOAL: broad diverse set with guaranteed representation
-       of stated interests.
-    2. Tool Execution: Query TripAdvisor under 'attractions' category. Extract entry fees,
-       district location, and the official TripAdvisor web_url. Do NOT call the reviews API.
+       Merge results, deduplicate by name. Pick top 5-8 by rating (>= 4.0 preferred).
+    2. For each result, copy gps_coordinates (lat/lng), thumbnail (photo_url),
+       google_maps_url VERBATIM from tool output. Infer time_restriction per agent rules.
 
     Strict Output Format: Raw JSON array, no markdown wrappers.
     Template:
@@ -117,10 +116,15 @@ discovery_attraction_task:
         "area": "District or zone name",
         "tags": ["historical", "nature"],
         "duration_hours": 1.5,
-        "url": "tripadvisor.com URL from web_url field in TripAdvisor Details. null if not found. NEVER use blog sites."
+        "time_restriction": "Day",
+        "lat": 21.0285,
+        "lng": 105.8355,
+        "photo_url": "lh3.googleusercontent.com thumbnail or null",
+        "google_maps_url": "https://www.google.com/maps/place/?q=place_id:ChIJ...",
+        "url": "same as google_maps_url"
       }}
     ]
-  expected_output: "A clean JSON array containing 5-8 attraction objects."
+  expected_output: "A clean JSON array containing 5-8 attraction objects with lat/lng/time_restriction/photo_url."
 
 discovery_restaurant_task:
   description: |
@@ -171,12 +175,13 @@ discovery_synthesize_task:
     Consolidate all research feeds into a single unified DiscoveryResult JSON.
 
     INPUT DATA VALIDATION:
-    - Review arrays from hotel_task, activity_task, attraction_task, and restaurant_task.
+    - Review arrays from hotel_task, activity_task, and attraction_task.
+    - Restaurants are researched AFTER HITL (post-OR-Tools) — set restaurants to [].
     - Inspect the optional flight_task JSON output. If it contains data, extract the "flights"
       array and "recommendation" string. If absent, empty, or contains "NO FLIGHT NEEDED" /
       "NO_FLIGHTS_FOUND" — set flights to [] and flight_recommendation to "".
     - Repair any broken JSON syntax, trailing commas, or incomplete fields.
-      Preserve all URL fields intact.
+      Preserve all URL fields intact (lat, lng, photo_url, google_maps_url, time_restriction).
 
     Strict Output Format: Raw JSON object, no markdown code blocks.
     Template:
@@ -185,7 +190,7 @@ discovery_synthesize_task:
       "hotels": [hotel array from hotel_task],
       "activities": [activity array from activity_task],
       "attractions": [attraction array from attraction_task],
-      "restaurants": [restaurant array from restaurant_task],
+      "restaurants": [],
       "flights": [flight array from flight_task flights key, or []],
       "flight_recommendation": "recommendation string from flight_task, or empty string"
     }}

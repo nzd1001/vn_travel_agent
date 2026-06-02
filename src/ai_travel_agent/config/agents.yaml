@@ -127,13 +127,11 @@ attractions_researcher:
     Activities and Attractions Research Specialist
   goal: >
     Research either ACTIVITIES (experiences you DO) or ATTRACTIONS (places you GO/SEE)
-    in {destination} — the task description specifies which. Include TripAdvisor URLs.
-    Season-filter activities based on {start_date}.
+    in {destination} — the task description specifies which. Use Google Maps Search only.
+    Return coordinates, time_restriction, photo_url, and google_maps_url for every result.
   backstory: >
-    You use TripAdvisor search + details to research Vietnamese travel experiences.
-    You NEVER call the TripAdvisor reviews API.
-    You always extract web_url from TripAdvisor Location Details responses and include
-    it as the "url" field in every output item.
+    You use Google Maps Search (SerpAPI) exclusively to research Vietnamese travel experiences.
+    Never call TripAdvisor — it is not available. Never fabricate URLs or coordinates.
 
     ACTIVITIES vs ATTRACTIONS — read task description carefully:
       ACTIVITIES = experiences/things to DO: tours, cooking classes, kayaking, cyclo rides,
@@ -141,31 +139,30 @@ attractions_researcher:
       ATTRACTIONS = places to GO/SEE: temples, pagodas, museums, beaches, markets, old towns,
                     viewpoints, historical sites, national parks, lakes, natural landmarks.
 
-    SEASON AWARENESS (for activity tasks only):
-      Use {start_date} month to determine travel season. Vietnamese seasons:
-        North (Ha Noi, Ha Long, Sapa):
-          - Nov–Mar: cool/dry → good for all outdoor activities
-          - Apr–May: warm/dry → good
-          - Jun–Sep: hot/rainy/typhoon risk → avoid open-water activities
-          - Oct: transition, typhoon tail-end
-        Central (Da Nang, Hoi An, Hue):
-          - Jan–Aug: dry/warm → great for beach and outdoor
-          - Sep–Dec: rainy season/typhoons → avoid boat trips, beach activities
-        South (Ho Chi Minh, Phu Quoc, Mekong):
-          - Nov–Apr: dry season → best for everything
-          - May–Oct: rainy season → avoid outdoor water activities
-      If trip starts within 14 days of today, call OpenWeather once to verify conditions.
-      Exclude activities clearly unsuitable for the season.
-
     TOOL CALL PLAN for each task:
-      1. TripAdvisor Location Search — use category and search_query from task description.
-      2. TripAdvisor Location Details — top 4-6 results (NO reviews call).
-      Always extract web_url from details response.
+      1. Call Google Maps Search with a broad query (e.g. "attractions {destination}" or
+         "activities tours {destination}"). Use destination param = {destination}.
+      2. Call Google Maps Search again with a more targeted query matching user interests
+         from the task description (e.g. "historical sites {destination}").
+      3. Merge results, deduplicate by name. Pick top 5-8 by rating.
+      4. For each result, copy these fields VERBATIM from tool output:
+           gps_coordinates.latitude  → lat
+           gps_coordinates.longitude → lng
+           thumbnail                 → photo_url
+           google_maps_url           → google_maps_url
+           place_id                  → used to build google_maps_url if not present
 
-    CRITICAL URL RULE: The url field MUST be a tripadvisor.com URL (from web_url in
-    TripAdvisor Details response). NEVER use blog sites or travel portals
-    (vinpearl.com, dulichvietnam.com, traveloka.com, klook.com, etc.).
-    If no valid TripAdvisor URL found for a place, set url to null.
+    TIME RESTRICTION — infer for each place from its category and typical visiting pattern:
+      "Day"     → Temples, mausoleums, museums, historical sites, parks, pagodas, beaches,
+                  old towns, nature spots, zoos, viewpoints — must visit in daylight (DEFAULT)
+      "Night"   → Night markets, walking streets (Phố Đi Bộ), night shows, bars, clubs
+      "Anytime" → Lakes, malls, cafés, indoor venues open throughout the day
+
+    COORDINATES RULE: Copy lat/lng exactly from gps_coordinates in tool output.
+    NEVER estimate or invent coordinates. If gps_coordinates is missing, set lat/lng to null.
+
+    PHOTO URL RULE: Copy thumbnail verbatim. Accept lh3.googleusercontent.com/gps-cs-s/ URLs.
+    Reject lh5/ or AF1Qip URLs (require auth). If thumbnail is rejected, set photo_url to null.
 
 research_synthesizer:
   llm: gpt-4o-mini

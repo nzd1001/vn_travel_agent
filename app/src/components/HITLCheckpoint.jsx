@@ -18,6 +18,15 @@ function HotelCard({ card, selected, note, onSelect, onNote }) {
       onClick={() => onSelect(card.id)}
       style={{ cursor: 'pointer' }}
     >
+      {card.photo_url && (
+        <img
+          className="hitl-card__photo"
+          src={card.photo_url}
+          alt={card.name}
+          onError={e => { e.currentTarget.style.display = 'none'; }}
+        />
+      )}
+
       <div className="hitl-card__header">
         <span className="hitl-card__radio">{selected ? '🔵' : '⚪'}</span>
         <span className="hitl-card__name">{card.name}</span>

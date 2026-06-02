@@ -145,18 +145,10 @@ class AiTravelAgent():
 
     @agent
     def attractions_researcher(self) -> Agent:
-        """Agent responsible for researching attractions and activities"""
-        tools = [
-            self.tripadvisor_search,
-            self.tripadvisor_details,
-            self.tripadvisor_reviews,
-            self.weather_tool,
-        ]
-        if self.search_tool:
-            tools.append(self.search_tool)
+        """Agent responsible for researching attractions and activities via Google Maps (SerpAPI)."""
         return Agent(
             config=self.agents_config['attractions_researcher'],  # type: ignore[index]
-            tools=tools,
+            tools=[self.serpapi_maps],
             verbose=True,
         )
 
@@ -425,14 +417,15 @@ class AiTravelAgent():
         )
 
         # Separate Agent instances for parallel async activity + attraction tasks
+        # Both now use Google Maps Search (SerpAPI) — no TripAdvisor
         activities_agent = Agent(
             config=self.agents_config['attractions_researcher'],
-            tools=[self.tripadvisor_search, self.tripadvisor_details, self.weather_tool],
+            tools=[self.serpapi_maps],
             verbose=True,
         )
         attractions_agent = Agent(
             config=self.agents_config['attractions_researcher'],
-            tools=[self.tripadvisor_search, self.tripadvisor_details],
+            tools=[self.serpapi_maps],
             verbose=True,
         )
 
@@ -464,22 +457,10 @@ class AiTravelAgent():
             async_execution=True,
         )
 
-        restaurant_task = Task(
-            description=self._render_task(
-                _disc_cfg['discovery_restaurant_task']['description'],
-                destination=destination,
-                days=days,
-                budget=budget,
-                currency=currency,
-                profile_hint=profile_hint,
-                dkb_hint=_dkb_hint(['cuisine', 'tips']),
-            ),
-            expected_output=_disc_cfg['discovery_restaurant_task']['expected_output'],
-            agent=self.restaurant_researcher(),
-            async_execution=True,
-        )
+        # Restaurant research removed from discovery phase — happens post-OR-Tools
+        # after HITL so we know hotel location + daily schedule skeleton.
 
-        synth_context = [hotel_task, activity_task, attraction_task, restaurant_task]
+        synth_context = [hotel_task, activity_task, attraction_task]
         if flight_task:
             synth_context.append(flight_task)
 
@@ -493,13 +474,12 @@ class AiTravelAgent():
             context=synth_context,
         )
 
-        parallel_tasks = [hotel_task, activity_task, attraction_task, restaurant_task]
+        parallel_tasks = [hotel_task, activity_task, attraction_task]
         if flight_task:
             parallel_tasks.insert(0, flight_task)
 
         all_agents = [
             self.hotel_researcher(),
-            self.restaurant_researcher(),
             self.research_synthesizer(),
             activities_agent,
             attractions_agent,
@@ -517,6 +497,105 @@ class AiTravelAgent():
         )
         disc_crew._flight_task = flight_task  # None when needs_flight=False
         return disc_crew
+
+    def restaurant_crew(
+        self,
+        skeleton_json: str,
+        hotel_lat: float,
+        hotel_lng: float,
+        destination: str,
+        days: int,
+        pref_str: str = "",
+        language: str = "vi",
+    ) -> Crew:
+        """Post-OR-Tools restaurant researcher: lunch near morning attraction, dinner near hotel."""
+        currency = "VND" if language == "vi" else "USD"
+        safe_skeleton = skeleton_json.replace('{', '{{').replace('}', '}}')
+        safe_prefs = pref_str.replace('{', '{{').replace('}', '}}')
+
+        _task_cfg = self.tasks_config['research_restaurants_for_skeleton_task']
+        desc = (
+            _task_cfg['description']
+            .replace('{skeleton_json}', safe_skeleton)
+            .replace('{hotel_lat}', str(hotel_lat))
+            .replace('{hotel_lng}', str(hotel_lng))
+            .replace('{destination}', destination)
+            .replace('{days}', str(days))
+            .replace('{preferences}', safe_prefs)
+            .replace('{currency}', currency)
+        )
+
+        agent = self.restaurant_researcher()
+        task = Task(
+            description=desc,
+            expected_output=_task_cfg['expected_output'],
+            agent=agent,
+        )
+        return Crew(
+            agents=[agent],
+            tasks=[task],
+            process=Process.sequential,
+            verbose=True,
+            memory=False,
+            embedder=None,
+        )
+
+    def planner_crew(
+        self,
+        skeleton_json: str,
+        restaurants_json: str,
+        evening_pool_json: str,
+        hotel_name: str,
+        hotel_lat: float,
+        hotel_lng: float,
+        destination: str,
+        days: int,
+        start_date: str,
+        pref_str: str = "",
+        language: str = "vi",
+    ) -> Crew:
+        """Final planner: evening-fill + Goong distance matrix + narrative generation."""
+        os.makedirs('exports', exist_ok=True)
+        currency = "VND" if language == "vi" else "USD"
+
+        safe_skeleton    = skeleton_json.replace('{', '{{').replace('}', '}}')
+        safe_restaurants = restaurants_json.replace('{', '{{').replace('}', '}}')
+        safe_evening     = evening_pool_json.replace('{', '{{').replace('}', '}}')
+        safe_prefs       = pref_str.replace('{', '{{').replace('}', '}}')
+
+        _task_cfg = self.tasks_config['plan_itinerary_task']
+        desc = (
+            _task_cfg['description']
+            .replace('{skeleton_json}', safe_skeleton)
+            .replace('{restaurants_json}', safe_restaurants)
+            .replace('{evening_pool_json}', safe_evening)
+            .replace('{hotel_name}', hotel_name)
+            .replace('{hotel_lat}', str(hotel_lat))
+            .replace('{hotel_lng}', str(hotel_lng))
+            .replace('{destination}', destination)
+            .replace('{days}', str(days))
+            .replace('{start_date}', start_date)
+            .replace('{preferences}', safe_prefs)
+            .replace('{language}', language)
+            .replace('{currency}', currency)
+        )
+
+        planner = self.itinerary_planner()
+        task = Task(
+            description=desc,
+            expected_output=_task_cfg['expected_output'],
+            agent=planner,
+            output_pydantic=ItineraryJSON,
+            output_file='exports/travel_itinerary.json',
+        )
+        return Crew(
+            agents=[planner],
+            tasks=[task],
+            process=Process.sequential,
+            verbose=True,
+            memory=False,
+            embedder=None,
+        )
 
     def modification_crew(self, modification: dict) -> Crew:
         """Assemble a targeted mini-crew to apply a single itinerary modification.

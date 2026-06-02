@@ -5,7 +5,7 @@ import os
 import logging
 import requests
 from typing import Optional, Type
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from crewai.tools import BaseTool
 
 logger = logging.getLogger(__name__)
@@ -46,7 +46,14 @@ def serpapi_maps_search(name: str, destination: str) -> dict | None:
         "gl": "vn",
     }
     try:
-        r = requests.get(SERPAPI_BASE, params=params, timeout=20)
+        for _attempt in range(2):
+            try:
+                r = requests.get(SERPAPI_BASE, params=params, timeout=30)
+                break
+            except requests.exceptions.Timeout:
+                if _attempt == 1:
+                    raise
+                logger.warning("SerpAPI enrichment timeout on attempt 1, retrying…")
         r.raise_for_status()
         results = r.json().get("local_results", [])
         if not results:
@@ -62,23 +69,34 @@ def serpapi_maps_search(name: str, destination: str) -> dict | None:
 # ── CrewAI tool (used by restaurant_researcher agent) ─────────────────────────
 
 class SerpApiMapsInput(BaseModel):
-    query: str = Field(description="Search query, e.g. 'bún bò Huế' or 'nhà hàng nổi tiếng Huế'")
-    destination: str = Field(description="City/destination name, e.g. 'Huế'")
+    query: str = Field(description="Search query string, e.g. 'bún bò Huế'")
+    destination: str = Field(description="City name string, e.g. 'Huế'")
     ll: Optional[str] = Field(
         default=None,
-        description="Optional GPS anchor '@lat,lng,13z' to bias results near a location",
+        description="GPS anchor string '@lat,lng,13z' to bias results near a location",
     )
-    limit: int = Field(default=10, description="Max results to return (1-20)")
+    limit: int = Field(default=10, description="Max results 1-20")
+
+    @field_validator("query", "destination", mode="before")
+    @classmethod
+    def coerce_to_str(cls, v):
+        """Guard against LLM passing the field schema dict instead of a plain string."""
+        if isinstance(v, dict):
+            # Extract the most useful string: prefer known text keys over raw repr
+            for key in ("value", "default", "description"):
+                if isinstance(v.get(key), str) and v[key]:
+                    return v[key]
+            return str(next(iter(v.values()), ""))
+        return v
 
 
 class SerpApiMapsSearchTool(BaseTool):
     name: str = "Google Maps Search"
     description: str = (
-        "Search Google Maps for restaurants, eateries, or food spots in a destination. "
-        "Returns list of places with name, rating, reviews, address, hours, price_level, "
-        "cuisine type, thumbnail photo, place_id, and google_maps_url. "
-        "Use for finding local restaurants serving specific dishes or famous dining spots. "
-        "Input: query (dish or restaurant type), destination, optional ll (GPS coords), optional limit."
+        "Search Google Maps for places (restaurants, attractions, activities) in a city. "
+        "Returns name, rating, address, gps_coordinates, thumbnail, place_id, google_maps_url. "
+        "Example call: query='bún bò Huế', destination='Huế'. "
+        "Pass plain strings only — do NOT pass schema objects or dicts."
     )
     args_schema: Type[BaseModel] = SerpApiMapsInput
 
@@ -98,7 +116,14 @@ class SerpApiMapsSearchTool(BaseTool):
             params["ll"] = ll
 
         try:
-            r = requests.get(SERPAPI_BASE, params=params, timeout=15)
+            for _attempt in range(2):
+                try:
+                    r = requests.get(SERPAPI_BASE, params=params, timeout=30)
+                    break
+                except requests.exceptions.Timeout:
+                    if _attempt == 1:
+                        raise
+                    logger.warning("SerpAPI timeout on attempt 1, retrying…")
             r.raise_for_status()
             raw = r.json().get("local_results", [])[:limit]
 

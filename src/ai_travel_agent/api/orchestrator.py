@@ -7,10 +7,13 @@ Flow:
 """
 
 import json
+import logging
 import re
 import threading
 import uuid
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 from ai_travel_agent.api.orchestrator_models import (
     DiscoveryResult,
@@ -134,11 +137,11 @@ class TravelOrchestrator:
                 ctx = store.get_destination_context(task_packet.destination)
                 if ctx:
                     dkb_context = ctx
-                    print(f"[DKB] hit for '{task_packet.destination}': categories={list(ctx.keys())}", flush=True)
+                    log.info("DKB hit for '%s': categories=%s", task_packet.destination, list(ctx.keys()))
                 else:
-                    print(f"[DKB] miss for '{task_packet.destination}' (no cached data)", flush=True)
+                    log.info("DKB miss for '%s' (no cached data)", task_packet.destination)
             except Exception as e:
-                print(f"[DKB] error: {e}", flush=True)
+                log.warning("DKB error: %s", e)
 
             # Build final profile = base trip prefs + resolved inferred profile
             user_resolved_profile: str | None = None
@@ -227,6 +230,7 @@ class TravelOrchestrator:
                 attractions = [self._coerce_card(c, "attraction", f"t{i}") for i, c in enumerate(data.get("attractions", []), 1)]
                 restaurants = [self._coerce_restaurant(c, f"res{i}") for i, c in enumerate(data.get("restaurants", []), 1)]
                 flights = [self._coerce_flight(c, f"f{i}") for i, c in enumerate(data.get("flights", []), 1)]
+                hotels = self._enrich_hotel_urls(hotels, destination)
                 activities = self._enrich_missing_urls(activities, destination)
                 attractions = self._enrich_missing_urls(attractions, destination)
                 restaurants = self._enrich_restaurant_urls(restaurants, destination)
@@ -245,47 +249,62 @@ class TravelOrchestrator:
         return DiscoveryResult(destination=destination)
 
     def _enrich_missing_urls(self, cards: list, destination: str) -> list:
-        """For activities/attractions lacking a TripAdvisor URL, fetch photo + maps link from SerpAPI."""
+        """For activities/attractions missing photo_url or google_maps_url, fetch from SerpAPI."""
         from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
         for card in cards:
-            if card.url:
-                continue  # TripAdvisor URL present — skip
+            has_photo = bool(card.photo_url)
+            has_maps = bool(card.google_maps_url)
+            if has_photo and has_maps:
+                continue
             result = serpapi_maps_search(card.name, destination)
             if result:
-                card.photo_url = result.get("thumbnail")
-                place_id = result.get("place_id")
-                if place_id:
-                    card.google_maps_url = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+                if not has_photo:
+                    card.photo_url = self._validate_photo_url(result.get("thumbnail"))
+                if not has_maps:
+                    place_id = result.get("place_id")
+                    if place_id:
+                        card.google_maps_url = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+                if not card.lat and result.get("gps_coordinates"):
+                    card.lat = result["gps_coordinates"].get("latitude")
+                    card.lng = result["gps_coordinates"].get("longitude")
         return cards
 
-    _ALLOWED_URL_DOMAINS = {"tripadvisor.com", "tripadvisor.vn", "google.com"}
+    def _enrich_hotel_urls(self, hotels: list, destination: str) -> list:
+        """Fetch photo_url for hotels (Booking.com search returns no photos)."""
+        from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
+        for card in hotels:
+            if card.photo_url:
+                continue
+            result = serpapi_maps_search(card.name, destination)
+            if result:
+                card.photo_url = self._validate_photo_url(result.get("thumbnail"))
+        return hotels
 
     def _validate_place_url(self, url: str | None) -> str | None:
-        """Accept only TripAdvisor or Google Maps URLs. Reject blogs/travel sites."""
+        """Accept only Google Maps URLs. Reject blogs/travel sites."""
         if not url:
             return None
         try:
             from urllib.parse import urlparse
             domain = urlparse(url).netloc.lower().lstrip("www.")
-            if any(domain.endswith(d) for d in self._ALLOWED_URL_DOMAINS):
+            if domain.endswith("google.com"):
                 return url
         except Exception:
             pass
         return None
 
     def _validate_photo_url(self, url: str | None) -> str | None:
-        """Accept only known-public photo CDN URLs. Rejects lh5/AF1Qip (requires auth)."""
+        """Accept only known-public Google Maps CDN photo URLs. Rejects auth-required variants."""
         if not url:
             return None
         if "lh3.googleusercontent.com/gps-cs-s/" in url:
             return url
         if "serpapi.com/images/" in url:
             return url
-        if "media-cdn.tripadvisor.com" in url or "dynamic-media-cdn.tripadvisor.com" in url:
-            return url
         return None
 
     def _coerce_card(self, item: dict, card_type: str, fallback_id: str) -> HitlCard:
+        raw_url = item.get("url") or item.get("google_maps_url")
         return HitlCard(
             id=str(item.get("id", fallback_id)),
             type=card_type,
@@ -297,7 +316,12 @@ class TravelOrchestrator:
             tags=item.get("tags", []),
             duration_hours=item.get("duration_hours"),
             season_note=item.get("season_note"),
-            url=self._validate_place_url(item.get("url")),
+            url=self._validate_place_url(raw_url),
+            photo_url=self._validate_photo_url(item.get("photo_url")),
+            google_maps_url=self._validate_place_url(item.get("google_maps_url") or raw_url or None),
+            time_restriction=item.get("time_restriction"),
+            lat=item.get("lat"),
+            lng=item.get("lng"),
         )
 
     def _coerce_restaurant(self, item: dict, fallback_id: str) -> RestaurantCard:
@@ -401,11 +425,13 @@ class TravelOrchestrator:
             task_packet = TaskPacket(**task_packet_data)
             pref_packet = PreferencePacket(**pref_data)
 
+            language = task_packet.language
+            currency = "VND" if language == "vi" else "USD"
+
             # Build enriched preferences string
             base_prefs = _format_base_preferences(task_packet)
             pref_str = f"{base_prefs}\n\n{pref_packet.to_prompt_str()}"
 
-            # Prepend resolved inferred profile if available
             user_id = job.get("user_id")
             if user_id:
                 try:
@@ -415,35 +441,144 @@ class TravelOrchestrator:
                 except Exception:
                     pass
 
-            language = task_packet.language
-            currency = "VND" if language == "vi" else "USD"
-
-            from ai_travel_agent.crew import AiTravelAgent
-
-            # Load discovery result JSON for targeted crew synthesis task
             disc_result_raw = job.get("discovery_result") or {}
-            discovery_json = json.dumps(disc_result_raw, ensure_ascii=False)
 
-            targeted = AiTravelAgent().targeted_crew(
-                discovery_json=discovery_json,
-                pref_str=pref_str,
-                job_id=trip_id,
+            # ── STEP 1: Geocode chosen hotel ─────────────────────────────────
+            must_have_hotels = [h for h in pref_packet.hotels if h.preference == "must_have"]
+            hotel_name = must_have_hotels[0].name if must_have_hotels else task_packet.destination
+
+            # Find hotel card in DiscoveryResult to get area/district as geocode fallback
+            hotel_area: str | None = None
+            chosen_id = must_have_hotels[0].id if must_have_hotels else None
+            for h in disc_result_raw.get("hotels", []):
+                if h.get("id") == chosen_id or h.get("name") == hotel_name:
+                    hotel_area = h.get("area") or None
+                    break
+
+            hotel_lat, hotel_lng = _geocode_hotel(
+                hotel_name, task_packet.destination, hotel_area=hotel_area
             )
-            targeted.kickoff(inputs={
+            log.info("Hotel '%s' geocoded → (%.4f, %.4f)", hotel_name, hotel_lat, hotel_lng)
+
+            # ── STEP 2: Filter accepted attractions from DiscoveryResult ─────
+            accepted_ids = {
+                e.id for e in (pref_packet.activities + pref_packet.attractions)
+                if e.preference in ("must_have", "interested")
+            }
+            all_cards = (
+                [HitlCard(**c) if isinstance(c, dict) else c
+                 for c in (disc_result_raw.get("activities", []) + disc_result_raw.get("attractions", []))]
+            )
+            accepted_cards = [c for c in all_cards if c.id in accepted_ids]
+            attractions_for_ilp = [
+                {
+                    "name": c.name,
+                    "lat": c.lat,
+                    "lng": c.lng,
+                    "time_restriction": c.time_restriction or "Anytime",
+                    "photo_url": c.photo_url,
+                    "google_maps_url": c.google_maps_url,
+                    "description": c.description,
+                    "rating": c.rating,
+                    "area": c.area,
+                    "url": c.url,
+                }
+                for c in accepted_cards
+                if c.lat is not None and c.lng is not None
+            ]
+
+            # ── STEP 3: OR-Tools ILP ─────────────────────────────────────────
+            from ai_travel_agent.optimization import optimize_daily_schedule
+            try:
+                ilp_result = optimize_daily_schedule(
+                    num_days=task_packet.days,
+                    hotel_coords=(hotel_lat, hotel_lng),
+                    attractions=attractions_for_ilp,
+                )
+            except ValueError:
+                raise ValueError(
+                    "Not enough attractions selected for the trip length. "
+                    "Please go back and select more activities or attractions."
+                )
+
+            skeleton = ilp_result["schedule"]
+            evening_pool = ilp_result["evening_pool"]
+            skeleton_json_str = json.dumps(skeleton, ensure_ascii=False)
+            evening_pool_json_str = json.dumps(evening_pool, ensure_ascii=False)
+            log.info("OR-Tools skeleton built for %d days", task_packet.days)
+
+            # ── STEP 4: Restaurant crew ──────────────────────────────────────
+            from ai_travel_agent.crew import AiTravelAgent
+            agent_builder = AiTravelAgent()
+
+            rest_crew = agent_builder.restaurant_crew(
+                skeleton_json=skeleton_json_str,
+                hotel_lat=hotel_lat,
+                hotel_lng=hotel_lng,
+                destination=task_packet.destination,
+                days=task_packet.days,
+                pref_str=pref_str,
+                language=language,
+            )
+            rest_result = rest_crew.kickoff(inputs={
+                "destination": task_packet.destination,
+                "days": str(task_packet.days),
+                "currency": currency,
+            })
+            _write_crew_traces(trip_id, rest_crew)
+            restaurants_json_str = _extract_json(str(rest_result))
+            log.info("Restaurant crew complete")
+
+            # ── STEP 5: Planner crew ─────────────────────────────────────────
+            plan_crew = agent_builder.planner_crew(
+                skeleton_json=skeleton_json_str,
+                restaurants_json=restaurants_json_str,
+                evening_pool_json=evening_pool_json_str,
+                hotel_name=hotel_name,
+                hotel_lat=hotel_lat,
+                hotel_lng=hotel_lng,
+                destination=task_packet.destination,
+                days=task_packet.days,
+                start_date=task_packet.start_date,
+                pref_str=pref_str,
+                language=language,
+            )
+            plan_crew.kickoff(inputs={
                 "destination": task_packet.destination,
                 "days": str(task_packet.days),
                 "start_date": task_packet.start_date,
-                "preferences": pref_str,
                 "language": language,
                 "currency": currency,
+                "preferences": pref_str,
             })
+            _write_crew_traces(trip_id, plan_crew)
+            log.info("Planner crew complete")
 
-            # Write agent traces from targeted crew
-            _write_crew_traces(trip_id, targeted)
-
+            # ── STEP 6: Inject coords + photos + save ────────────────────────
             json_path = Path("exports/travel_itinerary.json")
             itinerary_json = json.loads(json_path.read_text(encoding="utf-8"))
+            # Inject missing activity lat/lng from skeleton + restaurants
+            itinerary_json = _inject_coords_from_skeleton(
+                itinerary_json, skeleton, restaurants_json_str, hotel_lat, hotel_lng
+            )
             itinerary_json = self._inject_restaurant_media(itinerary_json, disc_result_raw)
+            # Compute real road travel times via Goong Distance Matrix
+            itinerary_json = compute_daily_travel_times(itinerary_json, hotel_lat, hotel_lng)
+            # Inject hotel coords + authoritative Booking.com URL into accommodation block
+            if "accommodation" in itinerary_json:
+                accom = itinerary_json["accommodation"]
+                if not accom.get("lat"):
+                    accom["lat"] = hotel_lat
+                    accom["lng"] = hotel_lng
+                # Planner doesn't know Booking URL — always overwrite with authoritative source
+                hotel_booking_url = next(
+                    (h.get("url") for h in disc_result_raw.get("hotels", [])
+                     if h.get("name") == hotel_name and h.get("url")),
+                    None,
+                )
+                if hotel_booking_url:
+                    accom["url"] = hotel_booking_url
+                    log.debug("Injected Booking.com URL for '%s'", hotel_name)
             json_path.write_text(json.dumps(itinerary_json, ensure_ascii=False, indent=2), encoding="utf-8")
 
             from ai_travel_agent.api.server import itinerary_json_to_markdown
@@ -534,6 +669,197 @@ def _format_base_preferences(tp: TaskPacket) -> str:
     if tp.special_requests:
         parts.append(f"Special requests: {tp.special_requests}")
     return "\n".join(parts)
+
+
+_SECTION_ORDER = ["Morning", "Lunch", "Afternoon", "Dinner", "Evening",
+                  "Buổi sáng", "Buổi trưa", "Buổi chiều", "Buổi tối", "Buổi tối muộn"]
+
+
+def compute_daily_travel_times(
+    itinerary_json: dict,
+    hotel_lat: float,
+    hotel_lng: float,
+    vehicle: str = "car",
+) -> dict:
+    """Call Goong Distance Matrix for each day's activity chain and inject travel times.
+
+    Chain per day: Hotel → Morning → Lunch → Afternoon → Dinner → Evening
+    Uses one API call per day (diagonal of MxM matrix).
+    Skips activities missing lat/lng. Leaves travel field unchanged on API failure.
+    """
+    from ai_travel_agent.tools.goong_tool import GoongApiClient
+
+    def _fmt(lat: float, lng: float) -> str:
+        return f"{lat},{lng}"
+
+    def _section_rank(label: str) -> int:
+        label_lower = label.lower()
+        for i, s in enumerate(_SECTION_ORDER):
+            if s.lower() in label_lower or label_lower in s.lower():
+                return i
+        return 99
+
+    hotel_point = (hotel_lat, hotel_lng)
+    client = GoongApiClient()
+
+    for day in itinerary_json.get("days", []):
+        # Collect (activity_ref, lat, lng) in section order
+        sections_sorted = sorted(day.get("sections", []), key=lambda s: _section_rank(s.get("label", "")))
+        chain_points: list[tuple[float, float]] = [hotel_point]
+        chain_activities: list[dict] = []
+
+        for section in sections_sorted:
+            for act in section.get("activities", []):
+                lat, lng = act.get("lat"), act.get("lng")
+                if lat is not None and lng is not None:
+                    chain_points.append((float(lat), float(lng)))
+                    chain_activities.append(act)
+                    break  # one representative activity per section
+
+        if len(chain_points) < 2:
+            continue  # nothing to compute
+
+        # Build sequential pairs via diagonal of distance matrix
+        origins_str = "|".join(_fmt(p[0], p[1]) for p in chain_points[:-1])
+        dests_str   = "|".join(_fmt(p[0], p[1]) for p in chain_points[1:])
+
+        log.debug("Day %s chain: %d points → %d segments", day.get("number"), len(chain_points), len(chain_activities))
+        try:
+            data = client.get_json(
+                "/distancematrix",
+                {"origins": origins_str, "destinations": dests_str, "vehicle": vehicle},
+                timeout=20,
+            )
+            rows = data.get("rows", [])
+            injected = 0
+            for i, act in enumerate(chain_activities):
+                if i >= len(rows):
+                    break
+                elements = rows[i].get("elements", [])
+                if i >= len(elements):
+                    continue
+                el = elements[i]
+                if el.get("status") != "OK":
+                    log.debug("Day %s segment %d ('%s') status=%s — skipped",
+                              day.get("number"), i, act.get("name", "?"), el.get("status"))
+                    continue
+                dur  = el.get("duration", {}).get("text", "")
+                dist = el.get("distance", {}).get("text", "")
+                if dur:
+                    act["travel"] = f"{dur} ({dist})" if dist else dur
+                    injected += 1
+                    log.debug("  → '%s': %s", act.get("name", "?"), act["travel"])
+            log.info("Day %s: travel times injected for %d/%d segments",
+                     day.get("number"), injected, len(chain_activities))
+        except Exception as e:
+            log.warning("Goong distance matrix failed for day %s: %s", day.get("number"), e)
+
+    return itinerary_json
+
+
+def _inject_coords_from_skeleton(
+    itinerary_json: dict,
+    skeleton: dict,
+    restaurants_json_str: str,
+    hotel_lat: float,
+    hotel_lng: float,
+) -> dict:
+    """Back-fill lat/lng into activities that the planner left null.
+
+    Priority: skeleton coords (attractions) → restaurant coords → hotel coords (FREE_TIME).
+    Matches by attraction_name or restaurant name (case-insensitive substring).
+    """
+    # Build name → (lat, lng) lookup from OR-Tools skeleton
+    coord_lookup: dict[str, tuple[float, float]] = {}
+    for day_data in skeleton.values():
+        for slot_name, slot in day_data.items():
+            if slot_name == "Evening" or not isinstance(slot, dict):
+                continue
+            if slot.get("status") in ("FREE_TIME", "DYNAMIC_NIGHT_SLOT"):
+                coord_lookup["free_time"] = (hotel_lat, hotel_lng)
+                continue
+            name = (slot.get("attraction_name") or "").strip().lower()
+            coords = slot.get("coordinates")
+            if name and coords and len(coords) == 2:
+                coord_lookup[name] = (float(coords[0]), float(coords[1]))
+
+    # Add restaurant coords from restaurants_json
+    try:
+        restaurants = json.loads(restaurants_json_str)
+        for day_meals in restaurants.values():
+            for meal in day_meals.values():
+                name = (meal.get("name") or "").strip().lower()
+                lat = meal.get("lat")
+                lng = meal.get("lng")
+                if name and lat is not None and lng is not None:
+                    coord_lookup[name] = (float(lat), float(lng))
+    except Exception:
+        pass
+
+    def _find_coords(activity_name: str) -> tuple[float, float] | None:
+        key = activity_name.strip().lower()
+        if key in coord_lookup:
+            return coord_lookup[key]
+        # substring match
+        for stored_name, coords in coord_lookup.items():
+            if stored_name in key or key in stored_name:
+                return coords
+        return None
+
+    for day in itinerary_json.get("days", []):
+        for section in day.get("sections", []):
+            for activity in section.get("activities", []):
+                if activity.get("lat") and activity.get("lng"):
+                    continue  # already has coords
+                found = _find_coords(activity.get("name", ""))
+                if found:
+                    activity["lat"], activity["lng"] = found
+                    log.debug("Injected coords for '%s': %.4f, %.4f", activity["name"], *found)
+
+    return itinerary_json
+
+
+def _geocode_hotel(
+    hotel_name: str,
+    destination: str,
+    hotel_area: str | None = None,
+) -> tuple[float, float]:
+    """Geocode hotel via Goong. Falls back through: name → area → city centroid."""
+    from ai_travel_agent.tools.goong_tool import GoongApiClient
+
+    def _try(query: str) -> tuple[float, float] | None:
+        try:
+            data = GoongApiClient().get_json("/geocode", {"address": query})
+            results = data.get("results", [])
+            if results:
+                loc = results[0]["geometry"]["location"]
+                return float(loc["lat"]), float(loc["lng"])
+        except Exception as e:
+            log.warning("Goong geocode error for '%s': %s", query, e)
+        return None
+
+    # Attempt 1: full hotel name + destination
+    coords = _try(f"{hotel_name}, {destination}, Việt Nam")
+    if coords:
+        return coords
+
+    # Attempt 2: hotel area/district from Booking.com card (e.g. "Hoàn Kiếm, Hà Nội")
+    if hotel_area:
+        log.warning("Hotel name geocode failed — falling back to area '%s'", hotel_area)
+        coords = _try(f"{hotel_area}, {destination}, Việt Nam")
+        if coords:
+            return coords
+
+    # Attempt 3: destination city only
+    log.warning("Hotel area geocode failed — falling back to city '%s'", destination)
+    coords = _try(f"{destination}, Việt Nam")
+    if coords:
+        return coords
+
+    raise RuntimeError(
+        f"Cannot geocode hotel '{hotel_name}' or its area '{hotel_area}' in {destination}. "
+        "Check GOONG_KEY or try selecting a different hotel."
+    )
 
 
 def _extract_and_save_prefs(user_id: str, task_packet: TaskPacket, pref_str: str) -> None:

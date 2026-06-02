@@ -240,121 +240,116 @@ geocode_locations_task:
   context:
     - synthesize_research_task
 
+research_restaurants_for_skeleton_task:
+  description: >
+    Research lunch and dinner restaurants for each day of the trip to {destination}.
+    You are given a day skeleton from the OR-Tools optimizer and hotel coordinates.
+
+    INPUTS (injected directly into this task description):
+    {skeleton_json}
+
+    Hotel coordinates: {hotel_lat}, {hotel_lng}
+    Destination: {destination}
+    Days: {days}
+    User profile: {preferences}
+
+    WORKFLOW — for each Day N in skeleton:
+
+    LUNCH (search near Morning attraction):
+      Read skeleton Day_N -> Morning -> coordinates: [<morning_lat>, <morning_lng>]
+      Day 1 lunch query: "Quan pho {destination}"
+      Day 2 lunch query: "Quan bun {destination}"  (bun bo, bun cha, bun rieu — choose for destination)
+      Day 3 lunch query: "Quan com {destination}"  (com tam, com binh dan — choose for destination)
+      Day 4+ lunch query: rotate through local specialty dishes of {destination}
+      Call Google Maps Search with that query and ll="@<morning_lat>,<morning_lng>,14z" anchor.
+      Pick top 1 result (rating >= 3.8, reviews >= 15). Must be fast, local, affordable.
+      Apply user dietary restrictions from profile if present.
+
+    DINNER (search near hotel):
+      hotel_ll = "@{hotel_lat},{hotel_lng},14z"
+      Day 1 dinner query: "Nha hang ngon {destination}"
+      Day 2 dinner query: "Quan lau nuong {destination}"
+      Day 3 dinner query: "Nha hang dac san {destination}"
+      Day 4+ dinner query: rotate through cozy/sit-down restaurant types
+      Call Google Maps Search with hotel_ll anchor.
+      Pick top 1 result (rating >= 4.0, reviews >= 20). Must be cozy, sit-down, family-friendly.
+
+    For each picked restaurant, copy VERBATIM from tool output:
+      thumbnail -> photo_url
+      google_maps_url -> google_maps_url
+      gps_coordinates.latitude -> lat
+      gps_coordinates.longitude -> lng
+      address -> address
+      name -> name
+      rating -> rating
+
+  expected_output: >
+    A raw JSON object (no markdown fences) where each key is "Day_1", "Day_2", etc.
+    Each day maps to an object with "Lunch" and "Dinner" keys.
+    Each meal has: name, lat, lng, photo_url, google_maps_url, address, rating.
+    Example structure: Day_1 has Lunch with name/lat/lng/photo_url/google_maps_url/address/rating,
+    and Dinner with the same fields.
+  agent: restaurant_researcher
+
 plan_itinerary_task:
   description: >
-    Using the planning brief and pre-validated coordinate table, create a detailed
-    {days}-day itinerary for {destination} starting on {start_date}.
-    Strictly respect the budget and all preferences: {preferences}.
+    Build a complete {days}-day itinerary for {destination} starting {start_date}
+    from three pre-computed inputs. NO geocoding, NO research — pure assembly + narrative.
 
-    FLIGHT CONTEXT — if brief contains "## Flight Options":
-      Read the recommended outbound flight departure/arrival time.
-      Day 1: if arrival is afternoon (14:00+) schedule only afternoon/evening activities.
-             If arrival is evening (18:00+) schedule dinner only.
-             Add a "Morning" section labelled "Arrival" with the flight details
-             (airline, flight number, arrival time, airport → hotel transfer).
-      Last day: if return departs before 12:00, schedule morning activities only then
-             airport transfer. Add a "Departure" section with flight details.
-             If return departs after 14:00, schedule half-day activities then transfer.
-      Include flight cost in cost_summary notes if price is known.
+    INPUTS (injected directly):
+    {skeleton_json}
 
-    DAY STRUCTURE — MANDATORY for every day:
-      1. Morning   — breakfast restaurant + at least 1 activity or attraction
-                     (Day 1 exception: "Arrival" block if flight lands same day)
-      2. Lunch     — 1 lunch restaurant from the brief
-      3. Afternoon — at least 1 activity or attraction
-      4. Dinner    — 1 dinner restaurant from the brief
-      5. Evening   — optional: activity, attraction, or bar/café
-      Every day MUST have exactly 3 meals. Must-have items scheduled first.
+    {restaurants_json}
 
-    URL RULE — carry through every url from the planning brief:
-      Each activity and the accommodation object must include the "url" field.
-      Copy url exactly from the brief. Use "" if not available.
+    Evening pool (night activities): {evening_pool_json}
 
-    COORDINATES — copy lat/lng from geocoder coordinate table into every activity and accommodation:
-      Set "lat" and "lng" fields from the validated coordinate table row matching the place name.
-      INVALID rows → set lat/lng to null. Never invent or estimate coordinates.
+    Hotel: {hotel_name} at coordinates [{hotel_lat}, {hotel_lng}]
 
-    ROUTING — coordinates are pre-validated, DO NOT call Goong Geocode:
-      Step A. Read lat/lng from coordinate table. Skip INVALID rows (use substitute).
-      Step B. Each day route starts from hotel (hotel lat/lng = first origin).
-      Step C. Days with 2 stops → Goong Distance Matrix once.
-              Days with 3+ stops → Goong Trip Optimization once (hotel as fixed start).
-      Limit: 1 Distance Matrix OR 1 Trip Optimization per day (not both).
-      Always include estimated travel time between every stop.
+    Preferences: {preferences}
 
-    WEATHER:
-      Trip within 14 days AND no forecast in brief → call OpenWeather once.
-      Trip more than 14 days out → seasonal note only, no specific temperatures.
+    ASSEMBLY RULES — follow in exact order:
 
-    BUDGET & COST:
-      Hotel nightly rate × {days} = accommodation total.
-      Track entry fees, meals, transport per day. Running cumulative total per day.
-      If over budget, substitute expensive items with free alternatives.
+    STEP 6.1 — EVENING FILL:
+      For each day, check evening_pool. If an evening activity is available and not yet used,
+      place it in the Evening slot (replace DYNAMIC_NIGHT_SLOT status). Round-robin through pool.
+      If pool is empty or exhausted for that day, leave Evening slot out of output (skip section).
 
-    LANGUAGE & CURRENCY — STRICT:
-      All human-readable text in {language} (vi = Vietnamese, en = English).
+    STEP 6.2 — DISTANCE MATRIX (Goong API):
+      For each day, build the travel chain:
+        origins/destinations = Hotel → Morning attraction → Lunch restaurant → Afternoon attraction
+                               → Dinner restaurant → Evening activity (if present)
+      Call GoongDistanceMatrixTool ONCE per day with pipe-separated lat,lng pairs.
+      Format: origins = "lat,lng|lat,lng|..." with each point in chain order.
+      The tool returns duration.text and distance.text for each segment.
+      Write duration.text into "travel" field of each activity in output JSON.
+      If a node has status FREE_TIME, use hotel coords as its position in the chain.
+
+    STEP 6.3 — GENERATIVE NARRATIVE:
+      For each day, write a Vietnamese travel guide narrative in {language}.
+      Day theme = memorable one-line title based on Morning/Afternoon attractions.
+      For each activity write: vivid description (2-3 sentences), practical tips (1 sentence),
+      exact time slot, and the actual travel time from Step 6.2 in "travel" field.
+      Preserve ALL fields from skeleton: lat, lng, photo_url, google_maps_url, url.
+      For FREE_TIME slots: name = "Thời gian tự do", description = "Khám phá khu vực xung quanh",
+      lat/lng = hotel coords.
+
+    FLIGHT CONTEXT — only if preferences mentions flight options:
+      Day 1 morning = Arrival block. Last day = Departure block.
+
+    BUDGET: Hotel nightly rate × {days} = accommodation total. Track costs per day.
+
+    LANGUAGE & CURRENCY:
+      All human-readable text in {language}.
       All costs in {currency} (VND: "150.000 VND", USD: "$8").
-      Section labels in {language}:
-        vi: "Buổi sáng", "Buổi trưa", "Buổi chiều", "Buổi tối", "Buổi tối muộn"
-        en: "Morning", "Lunch", "Afternoon", "Dinner", "Evening"
+
   expected_output: >
-    A valid JSON object (no markdown fences, no extra text) with this exact schema:
-
-    {
-      "destination": "string",
-      "start_date": "YYYY-MM-DD",
-      "days": [
-        {
-          "number": 1,
-          "date": "YYYY-MM-DD",
-          "theme": "string",
-          "weather": "string (empty if unavailable)",
-          "sections": [
-            {
-              "label": "Morning | Lunch | Afternoon | Dinner | Evening",
-              "section_time": "HH:MM AM - HH:MM PM",
-              "activities": [
-                {
-                  "time": "HH:MM AM",
-                  "name": "Place or restaurant name",
-                  "description": "Brief description",
-                  "address": "Full street address",
-                  "lat": 12.3456,
-                  "lng": 108.1234,
-                  "cost": "Free | X {currency} | X-Y {currency} per person",
-                  "travel": "X min by taxi/walk/bus to next stop",
-                  "url": "https://... or empty string"
-                }
-              ]
-            }
-          ],
-          "total_cost": "X {currency}"
-        }
-      ],
-      "accommodation": {
-        "name": "Hotel name",
-        "price": "X {currency}/night",
-        "address": "Full street address",
-        "lat": 12.3456,
-        "lng": 108.1234,
-        "description": "Why chosen",
-        "total": "X {currency} for N nights",
-        "url": "https://booking.com/... or empty string"
-      },
-      "cost_summary": {
-        "accommodation_total": "X {currency}",
-        "daily_totals": ["X {currency}", "Y {currency}"],
-        "grand_total": "X {currency}",
-        "budget": "X {currency}",
-        "notes": "Under/over budget by X {currency}"
-      }
-    }
-
-    Rules:
-    - Include ALL days, sections, and activities.
-    - Use "" for any missing optional field — never null or undefined.
-    - Output ONLY the JSON object — no preamble, no explanation, no code fences.
+    A single valid JSON object with NO markdown fences and NO extra text.
+    Top-level keys: destination (string), start_date (YYYY-MM-DD), days (array), accommodation (object), cost_summary (object).
+    Each day object has: number (int), date (YYYY-MM-DD), theme (string), weather (string), sections (array), total_cost (string).
+    Each section has: label (Morning/Lunch/Afternoon/Dinner/Evening), section_time (string), activities (array).
+    Each activity has: time, name, description, address, lat (float or null), lng (float or null),
+    cost, travel, url, photo_url, google_maps_url.
+    Accommodation has: name, price, address, lat, lng, description, total, url.
+    Cost summary has: accommodation_total, daily_totals (array of strings), grand_total, budget, notes.
+    Use empty string for missing text fields. Output ONLY the JSON object.
   agent: itinerary_planner
-  context:
-    - synthesize_research_task
-    - geocode_locations_task

@@ -171,16 +171,12 @@ function ActivityCard({ activity }) {
   const isFree = /^free$/i.test((activity.cost ?? '').trim());
 
   useEffect(() => {
-    // Use pre-fetched photo_url (restaurants from SerpAPI) — skip TripAdvisor call
+    // All activities now have photo_url pre-populated from Google Maps (SerpAPI).
+    // No runtime TripAdvisor fetch needed.
     if (activity.photo_url) { setImgUrl(activity.photo_url); return; }
-    // Skip TripAdvisor photo fetch for flight cards — use logo instead
     if (logoUrl) { setImgUrl(null); return; }
-    let cancelled = false;
-    getPlacePhoto(activity.name).then(url => {
-      if (!cancelled) setImgUrl(url);
-    });
-    return () => { cancelled = true; };
-  }, [activity.name, activity.photo_url, logoUrl]);
+    setImgUrl(null);
+  }, [activity.photo_url, logoUrl]);
 
   return (
     <div className="itin-card">

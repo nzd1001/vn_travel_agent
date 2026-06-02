@@ -1,5 +1,7 @@
 import io
 import json
+import logging
+import logging.config
 import os
 import threading
 import time
@@ -24,6 +26,41 @@ from ai_travel_agent.db.database import init_db
 from ai_travel_agent.db.user_repo import get_user_by_id
 
 load_dotenv()
+
+_log_dir = Path("logs")
+_log_dir.mkdir(exist_ok=True)
+_log_file = _log_dir / f"{__import__('datetime').datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log"
+
+logging.config.dictConfig({
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "default": {
+            "format": "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            "datefmt": "%Y-%m-%d %H:%M:%S",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "default",
+            "stream": "ext://sys.stdout",
+        },
+        "file": {
+            "class": "logging.FileHandler",
+            "formatter": "default",
+            "filename": str(_log_file),
+            "encoding": "utf-8",
+        },
+    },
+    "loggers": {
+        "ai_travel_agent": {
+            "handlers": ["console", "file"],
+            "level": "DEBUG",
+            "propagate": False,
+        },
+    },
+})
 
 #from ai_travel_agent.tracing import setup_tracing
 #setup_tracing()
@@ -693,34 +730,15 @@ _photo_cache: dict[str, str | None] = {}
 
 @app.get("/api/photos")
 def get_place_photo(q: str) -> dict:
-    """Return a photo URL for a place name via TripAdvisor (search → photos). Cached in-process."""
+    """Return a Google Maps photo URL for a place name via SerpAPI. Cached in-process."""
     if q in _photo_cache:
         return {"url": _photo_cache[q]}
     try:
-        from ai_travel_agent.tools.tripadvisor_tool import TripAdvisorApiClient
-        client = TripAdvisorApiClient()
-        search = client.get_json("location/search", {"searchQuery": q, "language": "en"})
-        results = search.get("data", [])
-        if not results:
-            _photo_cache[q] = None
-            return {"url": None}
-        location_id = results[0].get("location_id")
-        if not location_id:
-            _photo_cache[q] = None
-            return {"url": None}
-        photo_data = client.get_json(f"location/{location_id}/photos", {"language": "en"})
-        photos = photo_data.get("data", [])
-        if not photos:
-            _photo_cache[q] = None
-            return {"url": None}
-        images = photos[0].get("images", {})
-        url = (
-            images.get("medium", {}).get("url")
-            or images.get("large", {}).get("url")
-            or images.get("small", {}).get("url")
-        )
-        _photo_cache[q] = url or None
-        return {"url": url or None}
+        from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
+        result = serpapi_maps_search(q, destination="")
+        url = result.get("thumbnail") if result else None
+        _photo_cache[q] = url
+        return {"url": url}
     except Exception:
         _photo_cache[q] = None
         return {"url": None}

@@ -32,8 +32,11 @@ class HitlCard(BaseModel):
     duration_hours: Optional[float] = None
     season_note: Optional[str] = None
     url: Optional[str] = None
-    photo_url: Optional[str] = None       # Google Maps thumbnail (fallback when url is absent)
-    google_maps_url: Optional[str] = None  # Google Maps place link (fallback when url is absent)
+    photo_url: Optional[str] = None        # Google Maps thumbnail from SerpAPI
+    google_maps_url: Optional[str] = None  # Google Maps place link
+    time_restriction: Optional[str] = None  # Day | Night | Anytime
+    lat: Optional[float] = None
+    lng: Optional[float] = None
 
 
 class RestaurantCard(BaseModel):

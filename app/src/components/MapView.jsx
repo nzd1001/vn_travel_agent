@@ -38,6 +38,8 @@ function extractDays(itineraryJson, destination) {
           name: act.name,
           coords: toCoords(act.lat, act.lng),
           query: fallbackQuery(act.name, act.address),
+          google_maps_url: act.google_maps_url || null,
+          address: act.address || null,
         });
       }
     }
@@ -51,6 +53,10 @@ function extractDays(itineraryJson, destination) {
       name,
       coords: toCoords(lat, lng),
       query: fallbackQuery(name, address),
+      google_maps_url: itineraryJson.accommodation.google_maps_url || null,
+      address: address || null,
+      url: itineraryJson.accommodation.url || null,
+      isHotel: true,
     });
   }
 
@@ -232,32 +238,100 @@ export default function MapView({ itineraryJson, destination }) {
       for (const [di, day] of dayMarkers.entries()) {
         const color = DAY_COLORS[di % DAY_COLORS.length];
         for (const marker of day.markers) {
-          const num = ++globalIdx;
           const el = document.createElement('div');
-          el.style.cssText = `
-            width: 26px; height: 26px;
-            background: ${color};
-            border: 2px solid #fff;
-            border-radius: 50%;
-            display: flex; align-items: center; justify-content: center;
-            font-size: 11px; font-weight: 700; color: #fff;
-            cursor: pointer;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.45);
-          `;
-          el.textContent = num;
 
-          new mapboxgl.Marker({ element: el })
-            .setLngLat(marker.coords)
-            .setPopup(
-              new mapboxgl.Popup({ offset: 14, closeButton: false })
-                .setHTML(`
-                  <div style="font-size:0.8rem;line-height:1.4">
-                    <span style="color:${color};font-weight:600">${day.label}</span><br/>
-                    <strong>${marker.name}</strong>
-                  </div>
-                `)
-            )
-            .addTo(map);
+          const fallbackMapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
+            marker.address ? `${marker.name}, ${marker.address}` : marker.name
+          )}`;
+
+          if (marker.isHotel) {
+            // Hotel marker — rounded square, house icon, Booking link in popup
+            const bookingUrl = marker.url || null;
+            const mapsUrl = marker.google_maps_url || fallbackMapsUrl;
+            el.style.cssText = `
+              width: 30px; height: 30px;
+              background: #fff;
+              border: 2.5px solid ${color};
+              border-radius: 4px;
+              display: flex; align-items: center; justify-content: center;
+              font-size: 15px;
+              cursor: pointer;
+              box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+            `;
+            el.textContent = '🏨';
+            el.title = marker.name;
+            el.addEventListener('click', (e) => {
+              e.stopPropagation();
+              window.open(bookingUrl || mapsUrl, '_blank', 'noopener,noreferrer');
+            });
+
+            const linkHtml = bookingUrl
+              ? `<a href="${bookingUrl}" target="_blank" rel="noopener noreferrer"
+                   style="color:${color};font-weight:700;text-decoration:none;"
+                   onmouseover="this.style.textDecoration='underline'"
+                   onmouseout="this.style.textDecoration='none'">
+                   Book on Booking.com ↗
+                 </a>`
+              : `<a href="${mapsUrl}" target="_blank" rel="noopener noreferrer"
+                   style="color:${color};font-weight:700;text-decoration:none;">
+                   ${marker.name} ↗
+                 </a>`;
+
+            new mapboxgl.Marker({ element: el })
+              .setLngLat(marker.coords)
+              .setPopup(
+                new mapboxgl.Popup({ offset: 16, closeButton: false })
+                  .setHTML(`
+                    <div style="font-size:0.8rem;line-height:1.6">
+                      <span style="color:${color};font-weight:600">🏨 Hotel</span><br/>
+                      <strong>${marker.name}</strong>
+                      ${marker.address ? `<br/><span style="opacity:0.7;font-size:0.72rem">${marker.address}</span>` : ''}
+                      <br/>${linkHtml}
+                    </div>
+                  `)
+              )
+              .addTo(map);
+
+          } else {
+            // Activity marker — colored circle with number
+            const num = ++globalIdx;
+            const mapsUrl = marker.google_maps_url || fallbackMapsUrl;
+            el.style.cssText = `
+              width: 26px; height: 26px;
+              background: ${color};
+              border: 2px solid #fff;
+              border-radius: 50%;
+              display: flex; align-items: center; justify-content: center;
+              font-size: 11px; font-weight: 700; color: #fff;
+              cursor: pointer;
+              box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+            `;
+            el.textContent = num;
+            el.title = marker.name;
+            el.addEventListener('click', (e) => {
+              e.stopPropagation();
+              window.open(mapsUrl, '_blank', 'noopener,noreferrer');
+            });
+
+            new mapboxgl.Marker({ element: el })
+              .setLngLat(marker.coords)
+              .setPopup(
+                new mapboxgl.Popup({ offset: 14, closeButton: false })
+                  .setHTML(`
+                    <div style="font-size:0.8rem;line-height:1.4">
+                      <span style="color:${color};font-weight:600">${day.label}</span><br/>
+                      <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer"
+                         style="color:inherit;font-weight:700;text-decoration:none;"
+                         onmouseover="this.style.textDecoration='underline'"
+                         onmouseout="this.style.textDecoration='none'">
+                        ${marker.name} ↗
+                      </a>
+                      ${marker.address ? `<br/><span style="opacity:0.7;font-size:0.72rem">${marker.address}</span>` : ''}
+                    </div>
+                  `)
+              )
+              .addTo(map);
+          }
         }
       }
 
