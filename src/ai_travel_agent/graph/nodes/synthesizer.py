@@ -94,6 +94,16 @@ async def hitl_checkpoint_node(state: TravelState) -> dict:
         log.warning("hitl enrichment failed: %s — using unenriched discovery", exc)
         enriched = disc_dict
 
+    # Normalize IDs across categories so they're unique in the shared selections dict.
+    # LLM may generate activity id="1" AND attraction id="1" — these collide in the
+    # frontend's single selections{} keyed by card.id.
+    for i, h in enumerate(enriched.get("hotels", []), 1):
+        h["id"] = f"h{i}"
+    for i, a in enumerate(enriched.get("activities", []), 1):
+        a["id"] = f"a{i}"
+    for i, t in enumerate(enriched.get("attractions", []), 1):
+        t["id"] = f"t{i}"
+
     # Write to DKB cache (non-critical)
     try:
         write_discovery_to_dkb(destination, DiscoveryResult(**enriched))
