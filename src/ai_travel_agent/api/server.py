@@ -79,15 +79,35 @@ app.include_router(auth_router)
 
 # LangGraph graph singleton — initialized in startup event
 travel_graph = None
+_lg_cp_cm = None   # context manager kept open for checkpointer connection lifetime
 
 
 @app.on_event("startup")
 async def _startup():
-    global travel_graph
-    from langgraph.checkpoint.memory import MemorySaver
+    global travel_graph, _lg_cp_cm
     from ai_travel_agent.graph.graphs import build_travel_graph
-    cp = MemorySaver()
+    db_url = os.getenv("DATABASE_URL", "")
+    if "postgres" in db_url:
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        _lg_cp_cm = AsyncPostgresSaver.from_conn_string(db_url)
+        cp = await _lg_cp_cm.__aenter__()
+        await cp.setup()
+    else:
+        import aiosqlite as _aiosqlite
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+        conn = await _aiosqlite.connect("data/lg_checkpoints.db")
+        cp = AsyncSqliteSaver(conn)
     travel_graph = build_travel_graph().compile(checkpointer=cp)
+
+
+@app.on_event("shutdown")
+async def _shutdown():
+    global _lg_cp_cm
+    if _lg_cp_cm is not None:
+        try:
+            await _lg_cp_cm.__aexit__(None, None, None)
+        except Exception:
+            pass
 
 
 @app.get("/api/health")
