@@ -830,11 +830,34 @@ async def lg_stream(trip_id: str):
     First call: starts graph from initial inputs (discovery phase).
     Second call (after preferences submitted): resumes from interrupt (planning phase).
     """
+    from langgraph.types import Command
     from ai_travel_agent.db.database import SessionLocal
-    from ai_travel_agent.db.plan_job_repo import load_trip_inputs
+    from ai_travel_agent.db.plan_job_repo import get_job, load_trip_inputs
 
     with SessionLocal() as db:
-        inputs = load_trip_inputs(db, trip_id=trip_id)
+        raw = load_trip_inputs(db, trip_id=trip_id)
+        job = get_job(db, trip_id)
+
+    if isinstance(raw, Command):
+        # Phase 2: resume — pass Command directly; LangGraph loads checkpoint state
+        inputs = raw
+    else:
+        # Phase 1: first run — build full TravelState initial dict
+        task_packet = raw  # flat fields: {destination, days, ...}
+        inputs = {
+            "task_packet":        task_packet,
+            "user_id":            job.get("user_id") if job else None,
+            "trip_id":            trip_id,
+            "hotel_context":      "",
+            "activity_context":   "",
+            "restaurant_context": "",
+            "flight_context":     "",
+            "planner_context":    "",
+            "hotel_result":       "",
+            "activity_result":    "",
+            "attraction_result":  "",
+            "flight_result":      "",
+        }
 
     config = {"configurable": {"thread_id": trip_id}}
 
