@@ -53,3 +53,6 @@ dev = [
     "pytest>=9.0.3",
     "pytest-asyncio>=0.24.0",
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
