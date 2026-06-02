@@ -21,7 +21,7 @@ from ai_travel_agent.api.deps import get_optional_user
 from ai_travel_agent.api.itinerary_utils import itinerary_json_to_markdown
 from ai_travel_agent.api.models import ChatRequest, ChatResponse, ModifyPlanRequest, PlanRequest
 from ai_travel_agent.api.orchestrator import orchestrator
-from ai_travel_agent.api.orchestrator_models import OrchestratePreferencesRequest, OrchestrateStartRequest
+from ai_travel_agent.api.orchestrator_models import OrchestratePreferencesRequest, OrchestrateStartRequest, PreferencePacket
 from ai_travel_agent.api.trip_store import trip_store
 from ai_travel_agent.db.database import init_db
 from ai_travel_agent.db.user_repo import get_user_by_id
@@ -76,6 +76,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth_router)
+
+# LangGraph graph singleton — initialized in startup event
+travel_graph = None
+
+
+@app.on_event("startup")
+async def _startup():
+    global travel_graph
+    from langgraph.checkpoint.memory import MemorySaver
+    from ai_travel_agent.graph.graphs import build_travel_graph
+    cp = MemorySaver()
+    travel_graph = build_travel_graph().compile(checkpointer=cp)
 
 
 @app.get("/api/health")
@@ -681,6 +693,128 @@ def orchestrate_modify(trip_id: str, req: ModifyPlanRequest) -> dict:
 
     threading.Thread(target=_run_mod, daemon=True).start()
     return {"modify_id": modify_id, "status": "started"}
+
+
+# ── LANGGRAPH ENDPOINTS ──────────────────────────────────────────────────────
+
+from typing import Optional as _Optional
+from pydantic import BaseModel as _BaseModel
+
+
+class LangGraphStartRequest(_BaseModel):
+    """Flat trip-details request for /api/langgraph/start.
+
+    Mirrors TaskPacket but accepts 'people' as a flexible string (e.g. '2 adults').
+    """
+    destination: str
+    days: int
+    start_date: str
+    budget: str
+    people: _Optional[str] = None
+    travel_with: _Optional[str] = None
+    interests: _Optional[str] = None
+    accommodation: _Optional[str] = None
+    special_requests: _Optional[str] = None
+    language: str = "vi"
+    origin_city: _Optional[str] = None
+
+
+async def _lg_store_trip_inputs(trip_id: str, task_packet: dict, user_id: str | None) -> None:
+    """Create plan_jobs row + store initial task_packet."""
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.plan_job_repo import create_job, store_trip_inputs
+    with SessionLocal() as db:
+        try:
+            create_job(
+                db,
+                trip_id=trip_id,
+                user_id=user_id,
+                destination=task_packet.get("destination", ""),
+                days=task_packet.get("days", 0),
+                start_date=task_packet.get("start_date", ""),
+                task_packet=task_packet,
+            )
+        except Exception:
+            pass  # row may already exist
+        store_trip_inputs(db, trip_id=trip_id, task_packet=task_packet)
+
+
+async def _lg_mark_trip_resuming(trip_id: str, preference_packet: dict) -> None:
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.plan_job_repo import mark_trip_resuming
+    with SessionLocal() as db:
+        mark_trip_resuming(db, trip_id=trip_id, preference_packet=preference_packet)
+
+
+@app.post("/api/langgraph/start")
+async def lg_start(
+    request: LangGraphStartRequest,
+    user=Depends(get_optional_user),
+):
+    """Create a new plan job. Graph runs when /stream is connected."""
+    trip_id = str(uuid.uuid4())
+    task_packet = request.model_dump()
+    user_id = str(user) if user else None
+    await _lg_store_trip_inputs(trip_id, task_packet, user_id)
+    return {"trip_id": trip_id}
+
+
+@app.post("/api/langgraph/{trip_id}/preferences")
+async def lg_preferences(trip_id: str, packet: PreferencePacket):
+    """Store user HITL preferences. Frontend reconnects to /stream to resume graph."""
+    await _lg_mark_trip_resuming(trip_id, packet.model_dump())
+    return {"status": "ok"}
+
+
+_PLAN_NODES = {
+    "hotel_researcher", "activity_researcher", "attraction_researcher",
+    "flight_researcher", "synthesizer", "hitl_checkpoint",
+    "geocode_hotel", "ilp_optimizer", "restaurant", "planner", "finalize",
+}
+
+
+@app.get("/api/langgraph/{trip_id}/stream")
+async def lg_stream(trip_id: str):
+    """Stream LangGraph execution events via SSE.
+
+    First call: starts graph from initial inputs (discovery phase).
+    Second call (after preferences submitted): resumes from interrupt (planning phase).
+    """
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.plan_job_repo import load_trip_inputs
+
+    with SessionLocal() as db:
+        inputs = load_trip_inputs(db, trip_id=trip_id)
+
+    config = {"configurable": {"thread_id": trip_id}}
+
+    async def generate():
+        try:
+            async for event in travel_graph.astream_events(inputs, config=config, version="v2"):
+                evt = event.get("event", "")
+                name = event.get("name", "")
+                if evt == "on_chain_start" and name in _PLAN_NODES:
+                    yield f"data: {json.dumps({'type': 'status', 'node': name})}\n\n"
+                elif evt == "on_tool_start":
+                    yield f"data: {json.dumps({'type': 'tool_call', 'tool': name})}\n\n"
+
+            # Stream ended — determine why
+            state = await travel_graph.aget_state(config)
+            if state.next:
+                interrupt_val = state.tasks[0].interrupts[0].value if state.tasks else {}
+                yield f"data: {json.dumps({'type': 'hitl_checkpoint', 'discovery_result': interrupt_val})}\n\n"
+            else:
+                result_json = state.values.get("itinerary_json", {})
+                result_md   = state.values.get("itinerary_md", "")
+                yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': result_json, 'itinerary': result_md})}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ── PHOTO CACHE ──────────────────────────────────────────────────────────────
