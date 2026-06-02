@@ -296,12 +296,29 @@ def _inject_coords_from_skeleton(
     return itinerary_json
 
 
-def _inject_restaurant_media(itinerary_json: dict, discovery_result: dict) -> dict:
-    """Inject photo_url + google_maps_url from RestaurantCards into matching itinerary activities."""
-    restaurants = discovery_result.get("restaurants", [])
-    if not restaurants:
+def _inject_restaurant_media(itinerary_json: dict, restaurant_result_str: str) -> dict:
+    """Safety net: inject photo_url + google_maps_url from restaurant_node output into
+    itinerary activities if the planner left those fields null."""
+    try:
+        data = json.loads(restaurant_result_str)
+    except Exception:
         return itinerary_json
-    lookup = {r["name"].lower(): r for r in restaurants if r.get("name")}
+
+    # Flatten all meal entries into name → record lookup
+    lookup: dict[str, dict] = {}
+    for day_meals in data.values():
+        if not isinstance(day_meals, dict):
+            continue
+        for meal in day_meals.values():
+            if not isinstance(meal, dict):
+                continue
+            name = (meal.get("name") or "").strip().lower()
+            if name:
+                lookup[name] = meal
+
+    if not lookup:
+        return itinerary_json
+
     for day in itinerary_json.get("days", []):
         for section in day.get("sections", []):
             for activity in section.get("activities", []):
@@ -314,7 +331,7 @@ def _inject_restaurant_media(itinerary_json: dict, discovery_result: dict) -> di
                 if match:
                     if match.get("photo_url") and not activity.get("photo_url"):
                         activity["photo_url"] = match["photo_url"]
-                    if match.get("google_maps_url"):
+                    if match.get("google_maps_url") and not activity.get("google_maps_url"):
                         activity["google_maps_url"] = match["google_maps_url"]
                         activity["url"] = match["google_maps_url"]
     return itinerary_json
@@ -453,7 +470,7 @@ async def finalize_node(state: TravelState) -> dict:
         state["hotel_lat"],
         state["hotel_lng"],
     )
-    itinerary = _inject_restaurant_media(itinerary, state.get("discovery_result", {}))
+    itinerary = _inject_restaurant_media(itinerary, state.get("restaurant_result", "{}"))
     itinerary = _compute_daily_travel_times(itinerary, state["hotel_lat"], state["hotel_lng"])
 
     # Inject hotel coords + authoritative Booking URL
