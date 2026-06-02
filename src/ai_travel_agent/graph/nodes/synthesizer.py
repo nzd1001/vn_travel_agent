@@ -1,0 +1,110 @@
+# src/ai_travel_agent/graph/nodes/synthesizer.py
+import logging
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
+from langgraph.types import interrupt
+
+from ai_travel_agent.api.orchestrator_models import DiscoveryResult
+from ai_travel_agent.graph.enrichment import (
+    enrich_hotel_urls,
+    enrich_missing_urls,
+    enrich_restaurant_urls,
+    write_discovery_to_dkb,
+)
+from ai_travel_agent.graph.prompts import get_agent_prompt
+from ai_travel_agent.graph.state import TravelState
+
+log = logging.getLogger(__name__)
+
+_SYNTHESIS_TEMPLATE = """\
+Merge the research outputs below into a single DiscoveryResult JSON object.
+
+Destination: {destination}
+
+HOTEL RESEARCH:
+{hotel_result}
+
+ACTIVITY RESEARCH:
+{activity_result}
+
+ATTRACTION RESEARCH:
+{attraction_result}
+
+FLIGHT RESEARCH:
+{flight_result}
+
+Rules:
+- flights = array extracted from flight research. If no flights or not needed → [].
+- flight_recommendation = recommendation string from flight research. If absent → "".
+- restaurants = [] (restaurant research happens after HITL).
+- Preserve all url, photo_url, google_maps_url, lat, lng fields exactly as found in inputs.
+- Deduplicate by name within each category.
+"""
+
+
+async def synthesizer_node(state: TravelState) -> dict:
+    """Merge parallel researcher outputs into a structured DiscoveryResult."""
+    llm = ChatOpenAI(model="gpt-4o-mini").with_structured_output(DiscoveryResult)
+    tp = state["task_packet"]
+    prompt = _SYNTHESIS_TEMPLATE.format(
+        destination=tp["destination"],
+        hotel_result=state.get("hotel_result", ""),
+        activity_result=state.get("activity_result", ""),
+        attraction_result=state.get("attraction_result", ""),
+        flight_result=state.get("flight_result", "No flight research requested."),
+    )
+    for attempt in range(3):
+        try:
+            result: DiscoveryResult = await llm.ainvoke([
+                SystemMessage(content=get_agent_prompt("research_synthesizer")),
+                HumanMessage(content=prompt),
+            ])
+            log.info(
+                "synthesizer done: %d hotels, %d activities, %d attractions",
+                len(result.hotels), len(result.activities), len(result.attractions),
+            )
+            return {"discovery_result": result.model_dump()}
+        except Exception as exc:
+            log.warning("synthesizer attempt %d failed: %s", attempt + 1, exc)
+    log.error("synthesizer failed 3 times — returning empty DiscoveryResult")
+    return {"discovery_result": DiscoveryResult(destination=tp["destination"]).model_dump()}
+
+
+async def hitl_checkpoint_node(state: TravelState) -> dict:
+    """Enrich discovery result then pause for HITL user input via interrupt().
+
+    The interrupt() call pauses the graph here. The enriched discovery_result is
+    surfaced to the frontend. When the frontend submits preferences via
+    POST /api/langgraph/{trip_id}/preferences, the graph resumes and interrupt()
+    returns the submitted PreferencePacket dict.
+    """
+    destination = state["task_packet"]["destination"]
+    disc_dict = state["discovery_result"]
+
+    # Enrich: fill missing photo_url + google_maps_url via SerpAPI (non-critical)
+    try:
+        disc = DiscoveryResult(**disc_dict)
+        disc.hotels = enrich_hotel_urls(list(disc.hotels), destination)
+        disc.activities = enrich_missing_urls(list(disc.activities), destination)
+        disc.attractions = enrich_missing_urls(list(disc.attractions), destination)
+        disc.restaurants = enrich_restaurant_urls(list(disc.restaurants), destination)
+        enriched = disc.model_dump()
+    except Exception as exc:
+        log.warning("hitl enrichment failed: %s — using unenriched discovery", exc)
+        enriched = disc_dict
+
+    # Write to DKB cache (non-critical)
+    try:
+        write_discovery_to_dkb(destination, DiscoveryResult(**enriched))
+    except Exception:
+        pass
+
+    # Graph pauses here. enriched dict is surfaced as the interrupt value.
+    # Graph resumes when Command(resume=preference_packet) is submitted.
+    preference_packet: dict = interrupt(enriched)
+
+    return {
+        "discovery_result": enriched,
+        "preference_packet": preference_packet,
+    }
