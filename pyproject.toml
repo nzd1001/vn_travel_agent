@@ -25,12 +25,12 @@ dependencies = [
     "psycopg2-binary>=2.9.12",
     "pgvector>=0.4.2",
     "ortools>=9.10.0",
-    "langgraph",
-    "langgraph-checkpoint-sqlite",
-    "langgraph-checkpoint-postgres",
-    "langsmith",
-    "langchain-openai",
-    "langchain-core",
+    "langgraph>=0.3.0",
+    "langgraph-checkpoint-sqlite>=2.0.0",
+    "langgraph-checkpoint-postgres>=2.0.0",
+    "langsmith>=0.1.0",
+    "langchain-openai>=0.2.0",
+    "langchain-core>=0.3.0",
 ]
 
 [project.scripts]
@@ -51,5 +51,5 @@ type = "crew"
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
-    "pytest-asyncio",
+    "pytest-asyncio>=0.24.0",
 ]
