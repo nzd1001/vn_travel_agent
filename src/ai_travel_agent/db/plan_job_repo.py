@@ -178,11 +178,12 @@ def load_trip_inputs(db: Session, *, trip_id: str):
     if not row:
         raise ValueError(f"Trip {trip_id} not found in plan_jobs")
 
-    task_packet = json.loads(row[0]) if row[0] else {}
+    raw0 = row[0]
+    task_packet = raw0 if isinstance(raw0, dict) else (json.loads(raw0) if raw0 else {})
     pref_json = row[1]
 
     if pref_json:
-        pref_packet = json.loads(pref_json) if isinstance(pref_json, str) else dict(pref_json)
+        pref_packet = pref_json if isinstance(pref_json, dict) else json.loads(pref_json)
         return Command(resume=pref_packet)
 
     return task_packet
