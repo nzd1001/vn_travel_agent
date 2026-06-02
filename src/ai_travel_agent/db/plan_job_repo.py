@@ -151,3 +151,51 @@ def update_result_itinerary(db: Session, *, trip_id: str, itinerary_json: dict, 
         {"r": json.dumps(result, ensure_ascii=False, default=str), "id": trip_id, "now": _now()},
     )
     db.commit()
+
+
+def store_trip_inputs(db: Session, *, trip_id: str, task_packet: dict) -> None:
+    """Persist initial task_packet for a trip (used by load_trip_inputs on first call)."""
+    db.execute(
+        text("UPDATE plan_jobs SET task_packet_json = :tp, updated_at = :now WHERE id = :id"),
+        {"tp": json.dumps(task_packet, ensure_ascii=False), "id": trip_id, "now": _now()},
+    )
+    db.commit()
+
+
+def load_trip_inputs(db: Session, *, trip_id: str):
+    """Return initial inputs or Command(resume=...) depending on trip state.
+
+    - If preference_packet_json is NULL/empty → return task_packet dict (graph starts fresh).
+    - If preference_packet_json is set → return Command(resume=pref_dict) (graph resumes).
+    """
+    from langgraph.types import Command
+
+    row = db.execute(
+        text("SELECT task_packet_json, preference_packet_json FROM plan_jobs WHERE id = :id"),
+        {"id": trip_id},
+    ).fetchone()
+
+    if not row:
+        raise ValueError(f"Trip {trip_id} not found in plan_jobs")
+
+    task_packet = json.loads(row[0]) if row[0] else {}
+    pref_json = row[1]
+
+    if pref_json:
+        pref_packet = json.loads(pref_json) if isinstance(pref_json, str) else dict(pref_json)
+        return Command(resume=pref_packet)
+
+    return task_packet
+
+
+def mark_trip_resuming(db: Session, *, trip_id: str, preference_packet: dict) -> None:
+    """Store PreferencePacket dict so load_trip_inputs returns Command(resume=...) on next call."""
+    db.execute(
+        text("""
+            UPDATE plan_jobs
+            SET preference_packet_json = :pp, status = 'hitl_wait', updated_at = :now
+            WHERE id = :id
+        """),
+        {"pp": json.dumps(preference_packet, ensure_ascii=False), "id": trip_id, "now": _now()},
+    )
+    db.commit()
