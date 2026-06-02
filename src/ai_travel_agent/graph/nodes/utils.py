@@ -1,0 +1,93 @@
+# src/ai_travel_agent/graph/nodes/utils.py
+import logging
+from typing import Any
+
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+
+log = logging.getLogger(__name__)
+
+
+def wrap_for_bind(tool: Any) -> StructuredTool:
+    """Convert a CrewAI BaseTool to a LangChain StructuredTool for use with bind_tools().
+
+    CrewAI's BaseTool is not a subclass of langchain_core BaseTool.
+    This wrapper exposes the same schema so the LLM can generate tool calls,
+    while execution still routes back to the original _run() method.
+    """
+    captured = tool
+
+    def _invoke(**kwargs: Any) -> str:
+        return str(captured._run(**kwargs))
+
+    return StructuredTool.from_function(
+        func=_invoke,
+        name=tool.name,
+        description=tool.description,
+        args_schema=tool.args_schema,
+        return_direct=False,
+    )
+
+
+def bind_crewai_tools(llm: Any, tools: list) -> tuple[Any, dict[str, Any]]:
+    """Bind CrewAI tools to an LLM for schema-aware tool calling.
+
+    Returns:
+        bound_llm: LLM with tool schemas attached.
+        tool_map: dict of tool.name → original CrewAI tool (for execution).
+    """
+    lc_tools = [wrap_for_bind(t) for t in tools]
+    bound_llm = llm.bind_tools(lc_tools)
+    tool_map = {t.name: t for t in tools}
+    return bound_llm, tool_map
+
+
+async def run_react_loop(
+    bound_llm: Any,
+    messages: list[BaseMessage],
+    tool_map: dict[str, Any],
+    max_iterations: int = 8,
+) -> str:
+    """Async ReAct loop: LLM call → execute tool calls → repeat until no tool calls.
+
+    Args:
+        bound_llm: LLM already bound with tool schemas.
+        messages: Conversation history (mutated in place — caller sees appended messages).
+        tool_map: Map of tool name → CrewAI tool instance for execution.
+        max_iterations: Max number of LLM+tool rounds before returning.
+
+    Returns:
+        The final LLM text response (content of the last AIMessage with no tool calls).
+    """
+    response: AIMessage | None = None
+
+    for iteration in range(max_iterations):
+        response = await bound_llm.ainvoke(messages)
+
+        if not response.tool_calls:
+            return response.content or ""
+
+        messages.append(response)
+        for tc in response.tool_calls:
+            tool = tool_map.get(tc["name"])
+            if tool is None:
+                result_str = f"Unknown tool '{tc['name']}'. Available: {list(tool_map)}"
+                log.warning("Unknown tool requested: %s", tc["name"])
+            else:
+                try:
+                    result_str = str(tool._run(**tc["args"]))
+                except Exception as exc:
+                    result_str = f"Tool error: {exc}"
+                    log.warning("Tool '%s' raised: %s", tc["name"], exc)
+
+            messages.append(
+                ToolMessage(
+                    content=result_str,
+                    tool_call_id=tc["id"],
+                    name=tc["name"],
+                )
+            )
+        log.debug("react_loop iteration %d: %d tool calls processed", iteration + 1, len(response.tool_calls))
+
+    log.warning("react_loop hit max_iterations=%d — returning last response", max_iterations)
+    return response.content if response else ""
