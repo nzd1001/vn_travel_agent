@@ -53,11 +53,11 @@ export function streamPlanning(tripId, onEvent) {
 }
 
 export function getDownloadUrl(tripId) {
-  return `/api/plan/${tripId}/download/zip`;
+  return `/api/langgraph/${tripId}/download/zip`;
 }
 
 export function getPdfUrl(tripId) {
-  return `/api/plan/${tripId}/download/pdf`;
+  return `/api/langgraph/${tripId}/download/pdf`;
 }
 
 export async function getPlacePhoto(name) {
@@ -77,18 +77,19 @@ export async function getPlacePhoto(name) {
 // ── Orchestrated planning (Phase 4+) ─────────────────────────────────────
 
 export async function startOrchestratedPlanning(tripId, taskPacket, sessionId = null) {
-  const res = await fetch('/api/orchestrate/start', {
+  const body = { ...taskPacket, session_id: sessionId };
+  const res = await fetch('/api/langgraph/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ trip_id: tripId, task_packet: taskPacket, session_id: sessionId }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Orchestrate API error ${res.status}`);
-  return res.json(); // { trip_id, status }
+  return res.json(); // { trip_id }
 }
 
 export function streamOrchestratedPlanning(tripId, onEvent) {
   console.log('[SSE] opening stream for', tripId);
-  const es = new EventSource(`/api/orchestrate/${tripId}/stream`);
+  const es = new EventSource(`/api/langgraph/${tripId}/stream`);
   es.onopen = () => console.log('[SSE] connected');
   es.onmessage = (e) => {
     try {
@@ -113,10 +114,10 @@ export async function getOrchestrateStatus(tripId) {
 }
 
 export async function submitPreferences(tripId, preferencePacket) {
-  const res = await fetch(`/api/orchestrate/${tripId}/preferences`, {
+  const res = await fetch(`/api/langgraph/${tripId}/preferences`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ preference_packet: preferencePacket }),
+    body: JSON.stringify(preferencePacket),  // flat PreferencePacket, not wrapped
   });
   if (!res.ok) throw new Error(`Preferences API error ${res.status}`);
   return res.json();

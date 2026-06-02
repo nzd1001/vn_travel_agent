@@ -174,24 +174,15 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
     cleanupRef.current = streamOrchestratedPlanning(orchTripId, (event) => {
       if (event.type === 'status') {
         const statusLabel = {
-          research_r1: `Discovering options for ${tripInfo.destination}…`,
-          hitl_wait:   'Waiting for your preferences…',
-          planning:    `Building your itinerary…`,
-        }[event.message] ?? event.message;
+          context_extractor:    `Analyzing your preferences…`,
+          hotel_researcher:     `Discovering hotels in ${tripInfo?.destination}…`,
+          activity_researcher:  `Finding activities…`,
+          attraction_researcher:`Finding attractions…`,
+          flight_researcher:    `Searching flights…`,
+          synthesizer:          `Processing results…`,
+          hitl_checkpoint:      `Preparing options…`,
+        }[event.node] ?? event.node ?? event.message ?? '';
         setPlanStatus(statusLabel);
-
-        // SSE proxy can drop large payloads; fetch discovery data via REST when signalled
-        if (event.message === 'hitl_wait') {
-          getOrchestrateStatus(orchTripId).then(data => {
-            if (data?.status === 'hitl_wait') {
-              let cpData = data.discovery_result ?? {};
-              setCheckpointData(cpData);
-              setPhase('hitl');
-              setPlanStatus('');
-              saveConversation(userId, tripId, { messages, checkpointData: cpData, phase: 'hitl', sessionId, orchestratedTripId: orchTripId });
-            }
-          }).catch(() => {});
-        }
 
       } else if (event.type === 'hitl_checkpoint') {
         let cpData = event.discovery_result ?? {};
@@ -223,7 +214,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
       } else if (event.type === 'error') {
         setPhase('collecting');
         setCheckpointData(null);
-        setMessages(prev => [...prev, { role: 'assistant', content: `Planning failed: ${event.message}. Please try again.` }]);
+        setMessages(prev => [...prev, { role: 'assistant', content: `Planning failed: ${event.error ?? event.message}. Please try again.` }]);
       }
     });
   }, [tripId, tripInfo, userId, sessionId, messages]);
@@ -243,7 +234,11 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
       const orchTripId = orchestratedTripId;
       cleanupRef.current = streamOrchestratedPlanning(orchTripId, (event) => {
         if (event.type === 'status') {
-          const label = { planning: 'Building your itinerary…' }[event.message] ?? event.message;
+          const label = {
+            restaurant: 'Finding restaurants…',
+            planner:    'Building your itinerary…',
+            finalize:   'Finalizing…',
+          }[event.node] ?? event.node ?? event.message ?? '';
           setPlanStatus(label);
         } else if (event.type === 'complete') {
           if (event.itinerary_json) setItineraryJson(event.itinerary_json);
@@ -266,7 +261,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
         } else if (event.type === 'error') {
           setPhase('collecting');
           setCheckpointData(null);
-          setMessages(prev => [...prev, { role: 'assistant', content: `Planning failed: ${event.message}. Please try again.` }]);
+          setMessages(prev => [...prev, { role: 'assistant', content: `Planning failed: ${event.error ?? event.message}. Please try again.` }]);
         }
       });
     } catch (err) {

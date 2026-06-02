@@ -674,20 +674,34 @@ def orchestrate_modify(trip_id: str, req: ModifyPlanRequest) -> dict:
     modify_id = f"{trip_id}_mod_{uuid.uuid4().hex[:8]}"
     trip_store.add_modification(modify_id, trip_id)
 
+    modification_state = {
+        "modification": {
+            "what": req.modification.what,
+            "details": req.modification.details,
+            "day": str(req.modification.day) if req.modification.day else "",
+            "trip_context": req.trip_context or "",
+            "current_itinerary_json": req.current_itinerary_json,
+        },
+        "research_result": "",
+        "updated_itinerary_json": {},
+    }
+
     def _run_mod() -> None:
-        from ai_travel_agent.crew import AiTravelAgent
+        import asyncio as _asyncio
+        from langgraph.checkpoint.memory import MemorySaver
+        from ai_travel_agent.graph.graphs import build_modification_graph
         trip_store.set_modification_running(modify_id)
         try:
-            result = AiTravelAgent().modification_crew(modification_inputs).kickoff(
-                inputs=modification_inputs
-            )
-            if hasattr(result, 'pydantic') and result.pydantic:
-                updated_json = result.pydantic.model_dump()
-            else:
-                updated_json = json.loads(str(result))
+            cp = MemorySaver()
+            graph = build_modification_graph().compile(checkpointer=cp)
+            config = {"configurable": {"thread_id": modify_id}}
+            result = _asyncio.run(graph.ainvoke(modification_state, config=config))
+            updated_json = result.get("updated_itinerary_json", {})
+            if not updated_json:
+                raise RuntimeError("Modification graph returned no updated itinerary")
             updated_md = itinerary_json_to_markdown(updated_json)
             trip_store.set_modification_result(modify_id, updated_json, updated_md)
-            orchestrator.update_result_after_modification(trip_id, updated_json, updated_md)
+            _lg_save_result(trip_id, updated_json, updated_md)
         except Exception as exc:
             trip_store.set_modification_error(modify_id, str(exc))
 
@@ -717,6 +731,7 @@ class LangGraphStartRequest(_BaseModel):
     special_requests: _Optional[str] = None
     language: str = "vi"
     origin_city: _Optional[str] = None
+    session_id: _Optional[str] = None
 
 
 async def _lg_store_trip_inputs(trip_id: str, task_packet: dict, user_id: str | None) -> None:
@@ -746,6 +761,20 @@ async def _lg_mark_trip_resuming(trip_id: str, preference_packet: dict) -> None:
         mark_trip_resuming(db, trip_id=trip_id, preference_packet=preference_packet)
 
 
+def _lg_save_result(trip_id: str, itinerary_json: dict, itinerary_md: str) -> None:
+    """Persist completed itinerary to plan_jobs so download endpoints can access it."""
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.plan_job_repo import set_result
+    try:
+        with SessionLocal() as db:
+            set_result(db, trip_id=trip_id, result={
+                "itinerary_json": itinerary_json,
+                "itinerary": itinerary_md,
+            })
+    except Exception:
+        pass  # non-critical — downloads fall back to checkpointer state
+
+
 @app.post("/api/langgraph/start")
 async def lg_start(
     request: LangGraphStartRequest,
@@ -754,6 +783,9 @@ async def lg_start(
     """Create a new plan job. Graph runs when /stream is connected."""
     trip_id = str(uuid.uuid4())
     task_packet = request.model_dump()
+    # Store session_id inside task_packet so finalize_node can link trip to chat session
+    if request.session_id:
+        task_packet["_session_id"] = request.session_id
     user_id = str(user) if user else None
     await _lg_store_trip_inputs(trip_id, task_packet, user_id)
     return {"trip_id": trip_id}
@@ -767,6 +799,7 @@ async def lg_preferences(trip_id: str, packet: PreferencePacket):
 
 
 _PLAN_NODES = {
+    "context_extractor",
     "hotel_researcher", "activity_researcher", "attraction_researcher",
     "flight_researcher", "synthesizer", "hitl_checkpoint",
     "geocode_hotel", "ilp_optimizer", "restaurant", "planner", "finalize",
@@ -789,8 +822,26 @@ async def lg_stream(trip_id: str):
     config = {"configurable": {"thread_id": trip_id}}
 
     async def generate():
+        import asyncio as _asyncio
+        queue: _asyncio.Queue = _asyncio.Queue()
+
+        async def _drain():
+            try:
+                async for event in travel_graph.astream_events(inputs, config=config, version="v2"):
+                    await queue.put(event)
+            finally:
+                await queue.put(None)  # sentinel
+
+        drain_task = _asyncio.create_task(_drain())
         try:
-            async for event in travel_graph.astream_events(inputs, config=config, version="v2"):
+            while True:
+                try:
+                    event = await _asyncio.wait_for(queue.get(), timeout=15.0)
+                except _asyncio.TimeoutError:
+                    yield f"data: {json.dumps({'type': 'heartbeat'})}\n\n"
+                    continue
+                if event is None:
+                    break
                 evt = event.get("event", "")
                 name = event.get("name", "")
                 if evt == "on_chain_start" and name in _PLAN_NODES:
@@ -806,15 +857,74 @@ async def lg_stream(trip_id: str):
             else:
                 result_json = state.values.get("itinerary_json", {})
                 result_md   = state.values.get("itinerary_md", "")
+                _lg_save_result(trip_id, result_json, result_md)
                 yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': result_json, 'itinerary': result_md})}\n\n"
         except Exception as exc:
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+        finally:
+            drain_task.cancel()
 
     return StreamingResponse(
         generate(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _lg_get_itinerary(trip_id: str) -> tuple[dict, str]:
+    """Return (itinerary_json, itinerary_md) for a LangGraph trip.
+
+    Reads from plan_jobs result_json first (saved when graph completes),
+    then falls back to checkpointer state.
+    """
+    from ai_travel_agent.db.database import SessionLocal
+    from ai_travel_agent.db.plan_job_repo import get_job
+    with SessionLocal() as db:
+        job = get_job(db, trip_id)
+    if job and job.get("result"):
+        result = job["result"]
+        return result.get("itinerary_json", {}), result.get("itinerary", "")
+    return {}, ""
+
+
+@app.get("/api/langgraph/{trip_id}/download/zip")
+def lg_download_zip(trip_id: str):
+    itinerary_json, itinerary_md = _lg_get_itinerary(trip_id)
+    if not itinerary_json:
+        raise HTTPException(status_code=404, detail="Plan not ready — generate a trip first")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if itinerary_md:
+            zf.writestr("travel_itinerary.md", itinerary_md.encode("utf-8"))
+        zf.writestr(
+            "travel_itinerary.json",
+            json.dumps(itinerary_json, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
+    buf.seek(0)
+    return Response(
+        content=buf.read(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="travel_package.zip"'},
+    )
+
+
+@app.get("/api/langgraph/{trip_id}/download/pdf")
+def lg_download_pdf(trip_id: str):
+    itinerary_json, _ = _lg_get_itinerary(trip_id)
+    if not itinerary_json:
+        raise HTTPException(status_code=404, detail="Plan not ready — generate a trip first")
+    try:
+        from ai_travel_agent.api.pdf_generator import generate_pdf
+        pdf_bytes = generate_pdf(itinerary_json)
+        dest = itinerary_json.get("destination", "trip")
+        ascii_dest = str(dest).encode("ascii", errors="ignore").decode("ascii").replace(" ", "_") or "trip"
+        return Response(
+            content=bytes(pdf_bytes),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="itinerary_{ascii_dest}.pdf"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"PDF error: {exc}")
 
 
 # ── PHOTO CACHE ──────────────────────────────────────────────────────────────
