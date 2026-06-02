@@ -15,6 +15,7 @@ from ai_travel_agent.graph.nodes.researchers import (
     flight_researcher_node,
     hotel_researcher_node,
 )
+from ai_travel_agent.graph.nodes.context_extractor import context_extractor_node
 from ai_travel_agent.graph.nodes.synthesizer import (
     hitl_checkpoint_node,
     synthesizer_node,
@@ -41,6 +42,7 @@ def build_travel_graph() -> StateGraph:
     """
     g = StateGraph(TravelState)
 
+    g.add_node("context_extractor",     context_extractor_node)
     g.add_node("hotel_researcher",      hotel_researcher_node)
     g.add_node("activity_researcher",   activity_researcher_node)
     g.add_node("attraction_researcher", attraction_researcher_node)
@@ -53,7 +55,8 @@ def build_travel_graph() -> StateGraph:
     g.add_node("planner",               planner_node)
     g.add_node("finalize",              finalize_node)
 
-    g.add_conditional_edges(START, _route_researchers)
+    g.add_edge(START, "context_extractor")
+    g.add_conditional_edges("context_extractor", _route_researchers)
 
     g.add_edge("hotel_researcher",       "synthesizer")
     g.add_edge("activity_researcher",    "synthesizer")

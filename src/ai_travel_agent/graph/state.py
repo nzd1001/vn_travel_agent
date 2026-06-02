@@ -8,6 +8,13 @@ class TravelState(TypedDict):
     user_id: str | None
     trip_id: str
 
+    # ── Context extractor outputs (categorized preferences per agent) ───────────
+    hotel_context: str      # accommodation style, location pref, room type
+    activity_context: str   # sightseeing, cultural, outdoor interests
+    restaurant_context: str # food preferences, dietary restrictions, cuisine style
+    flight_context: str     # cabin class pref, flight-specific requests
+    planner_context: str    # full vibe, pacing, all preferences combined
+
     # ── Parallel researcher outputs (each node writes a unique key) ────────────
     hotel_result: str
     activity_result: str

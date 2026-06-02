@@ -119,8 +119,11 @@ def _build_restaurant_task(state: TravelState) -> str:
     tp = state["task_packet"]
     currency = "VND" if tp.get("language", "vi") == "vi" else "USD"
     skeleton_str = json.dumps(state.get("ilp_skeleton", {}), ensure_ascii=False)
+    context = state.get("restaurant_context", "")
+    party = f"{tp.get('people') or '?'} people ({tp.get('travel_with') or 'group'})"
     return (
         f"Find restaurants for each day of the trip in {tp['destination']}.\n"
+        f"Party: {party}. Start date: {tp['start_date']}.\n"
         f"Hotel location: lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
         f"Day schedule skeleton: {skeleton_str[:1000]}\n"
         f"Days: {tp['days']}. Currency: {currency}.\n"
@@ -129,6 +132,7 @@ def _build_restaurant_task(state: TravelState) -> str:
         "Output JSON: {\"day_1\": {\"Lunch\": {...}, \"Dinner\": {...}}, \"day_2\": {...}}\n"
         "Each restaurant: name, cuisine, must_try_dish, price_range, area, lat, lng, "
         "google_maps_url, photo_url."
+        + (f"\n\nTraveler food preferences:\n{context}" if context else "")
     )
 
 
@@ -172,9 +176,13 @@ def _build_planner_task(state: TravelState) -> str:
             f"Recommendation: {flight_rec}\n\n"
         )
 
+    party = f"{tp.get('people') or '?'} people ({tp.get('travel_with') or 'group'})"
+    planner_context = state.get("planner_context", "")
+
     return (
         f"Create a complete {tp['days']}-day itinerary for {tp['destination']}.\n"
-        f"Start date: {tp['start_date']}. Language: {language}. Currency: {currency}.\n\n"
+        f"Start date: {tp['start_date']}. Language: {language}. Currency: {currency}.\n"
+        f"Party: {party}.\n\n"
         f"HOTEL: {hotel_name} (lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f})\n\n"
         + (flight_section if flight_section else "")
         + f"DAY SKELETON (attraction assignments from OR-Tools):\n{skeleton_str[:2000]}\n\n"
@@ -195,6 +203,7 @@ def _build_planner_task(state: TravelState) -> str:
         "    Never leave lat/lng as null if the source has coordinates.\n"
         "- Include url field for every activity (copy from skeleton or use empty string).\n"
         "- Output ONLY valid JSON matching the ItineraryJSON schema. No markdown fences.\n"
+        + (f"\nTraveler context and preferences:\n{planner_context}\n" if planner_context else "")
     )
 
 
