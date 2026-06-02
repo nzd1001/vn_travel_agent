@@ -716,15 +716,12 @@ from pydantic import BaseModel as _BaseModel
 
 
 class LangGraphStartRequest(_BaseModel):
-    """Flat trip-details request for /api/langgraph/start.
-
-    Mirrors TaskPacket but accepts 'people' as a flexible string (e.g. '2 adults').
-    """
+    """Flat trip-details request for /api/langgraph/start. Mirrors TripInfo + session_id."""
     destination: str
     days: int
     start_date: str
     budget: str
-    people: _Optional[str] = None
+    people: _Optional[int] = None
     travel_with: _Optional[str] = None
     interests: _Optional[str] = None
     accommodation: _Optional[str] = None
