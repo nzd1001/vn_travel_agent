@@ -1,7 +1,13 @@
 # src/ai_travel_agent/graph/nodes/planners.py
+import json
 import logging
 
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
+
 from ai_travel_agent.api.orchestrator_models import HitlCard, PreferencePacket
+from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
+from ai_travel_agent.graph.prompts import get_agent_prompt
 from ai_travel_agent.graph.state import TravelState
 from ai_travel_agent.optimization import optimize_daily_schedule
 
@@ -105,3 +111,329 @@ async def ilp_optimizer_node(state: TravelState) -> dict:
     log.info("OR-Tools ILP done: %d days, %d evening_pool items",
              state["task_packet"]["days"], len(result["evening_pool"]))
     return {"ilp_skeleton": result["schedule"], "evening_pool": result["evening_pool"]}
+
+
+# ── Restaurant node ────────────────────────────────────────────────────────────
+
+def _build_restaurant_task(state: TravelState) -> str:
+    tp = state["task_packet"]
+    currency = "VND" if tp.get("language", "vi") == "vi" else "USD"
+    skeleton_str = json.dumps(state.get("ilp_skeleton", {}), ensure_ascii=False)
+    return (
+        f"Find restaurants for each day of the trip in {tp['destination']}.\n"
+        f"Hotel location: lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
+        f"Day schedule skeleton: {skeleton_str[:1000]}\n"
+        f"Days: {tp['days']}. Currency: {currency}.\n"
+        "For lunch: search near the Morning attraction's location.\n"
+        "For dinner: search near the hotel.\n"
+        "Output JSON: {\"day_1\": {\"Lunch\": {...}, \"Dinner\": {...}}, \"day_2\": {...}}\n"
+        "Each restaurant: name, cuisine, must_try_dish, price_range, area, lat, lng, "
+        "google_maps_url, photo_url."
+    )
+
+
+async def restaurant_node(state: TravelState) -> dict:
+    """Research restaurants for each day using SerpAPI Google Maps Search."""
+    from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
+    tools = [SerpApiMapsSearchTool()]
+    llm = ChatOpenAI(model="gpt-4o-mini")
+    bound_llm, tool_map = bind_crewai_tools(llm, tools)
+    messages = [
+        SystemMessage(content=get_agent_prompt("restaurant_researcher")),
+        HumanMessage(content=_build_restaurant_task(state)),
+    ]
+    result = await run_react_loop(bound_llm, messages, tool_map, max_iterations=10)
+    log.info("restaurant_node done (%d chars)", len(result))
+    return {"restaurant_result": result}
+
+
+# ── Planner node ───────────────────────────────────────────────────────────────
+
+def _build_planner_task(state: TravelState) -> str:
+    tp = state["task_packet"]
+    language = tp.get("language", "vi")
+    currency = "VND" if language == "vi" else "USD"
+    pref = PreferencePacket(**state["preference_packet"])
+    must_hotels = [h for h in pref.hotels if h.preference == "must_have"]
+    hotel_name = must_hotels[0].name if must_hotels else tp["destination"]
+
+    skeleton_str = json.dumps(state.get("ilp_skeleton", {}), ensure_ascii=False)
+    restaurants_str = state.get("restaurant_result", "{}")
+    evening_str = json.dumps(state.get("evening_pool", []), ensure_ascii=False)
+
+    return (
+        f"Create a complete {tp['days']}-day itinerary for {tp['destination']}.\n"
+        f"Start date: {tp['start_date']}. Language: {language}. Currency: {currency}.\n\n"
+        f"HOTEL: {hotel_name} (lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f})\n\n"
+        f"DAY SKELETON (attraction assignments from OR-Tools):\n{skeleton_str[:2000]}\n\n"
+        f"RESTAURANTS:\n{restaurants_str[:2000]}\n\n"
+        f"EVENING POOL (Night attractions):\n{evening_str[:500]}\n\n"
+        "Rules:\n"
+        "- Follow the skeleton exactly for Morning/Afternoon slots.\n"
+        "- Assign restaurants from the restaurant list to Lunch and Dinner sections.\n"
+        "- Fill Evening with items from evening_pool if available.\n"
+        f"- All text in {language}. All costs in {currency}.\n"
+        "- Include url field for every activity (copy from skeleton or use empty string).\n"
+        "- Output ONLY valid JSON matching the ItineraryJSON schema. No markdown fences.\n"
+    )
+
+
+async def planner_node(state: TravelState) -> dict:
+    """Generate final ItineraryJSON via structured LLM output with 3-attempt retry."""
+    from ai_travel_agent.api.itinerary_schema import ItineraryJSON
+    llm = ChatOpenAI(model="gpt-5.1").with_structured_output(ItineraryJSON)
+    messages = [
+        SystemMessage(content=get_agent_prompt("itinerary_planner")),
+        HumanMessage(content=_build_planner_task(state)),
+    ]
+    for attempt in range(3):
+        try:
+            result: ItineraryJSON = await llm.ainvoke(messages)
+            log.info("planner_node done: %d days", len(result.days))
+            return {"itinerary_json": result.model_dump()}
+        except Exception as exc:
+            log.warning("planner_node attempt %d failed: %s", attempt + 1, exc)
+            if attempt < 2:
+                messages.append(HumanMessage(
+                    content=f"Output failed schema validation: {exc}. Fix and retry. Output ONLY valid JSON."
+                ))
+    raise RuntimeError("planner_node failed 3 times — cannot generate itinerary")
+
+
+# ── Finalize node (pure Python) ───────────────────────────────────────────────
+
+def _inject_coords_from_skeleton(
+    itinerary_json: dict,
+    skeleton: dict,
+    restaurants_json_str: str,
+    hotel_lat: float,
+    hotel_lng: float,
+) -> dict:
+    """Back-fill lat/lng from skeleton + restaurant data into itinerary activities."""
+    coord_lookup: dict[str, tuple[float, float]] = {}
+    for day_data in skeleton.values():
+        for slot_name, slot in day_data.items():
+            if slot_name == "Evening" or not isinstance(slot, dict):
+                continue
+            if slot.get("status") in ("FREE_TIME", "DYNAMIC_NIGHT_SLOT"):
+                coord_lookup["free_time"] = (hotel_lat, hotel_lng)
+                continue
+            name = (slot.get("attraction_name") or "").strip().lower()
+            coords = slot.get("coordinates")
+            if name and coords and len(coords) == 2:
+                coord_lookup[name] = (float(coords[0]), float(coords[1]))
+    try:
+        restaurants = json.loads(restaurants_json_str)
+        for day_meals in restaurants.values():
+            if not isinstance(day_meals, dict):
+                continue
+            for meal in day_meals.values():
+                if not isinstance(meal, dict):
+                    continue
+                name = (meal.get("name") or "").strip().lower()
+                lat, lng = meal.get("lat"), meal.get("lng")
+                if name and lat is not None and lng is not None:
+                    coord_lookup[name] = (float(lat), float(lng))
+    except Exception:
+        pass
+
+    def _find(act_name: str) -> tuple[float, float] | None:
+        key = act_name.strip().lower()
+        if key in coord_lookup:
+            return coord_lookup[key]
+        for stored, coords in coord_lookup.items():
+            if stored in key or key in stored:
+                return coords
+        return None
+
+    for day in itinerary_json.get("days", []):
+        for section in day.get("sections", []):
+            for activity in section.get("activities", []):
+                if activity.get("lat") and activity.get("lng"):
+                    continue
+                found = _find(activity.get("name", ""))
+                if found:
+                    activity["lat"], activity["lng"] = found
+    return itinerary_json
+
+
+def _inject_restaurant_media(itinerary_json: dict, discovery_result: dict) -> dict:
+    """Inject photo_url + google_maps_url from RestaurantCards into matching itinerary activities."""
+    restaurants = discovery_result.get("restaurants", [])
+    if not restaurants:
+        return itinerary_json
+    lookup = {r["name"].lower(): r for r in restaurants if r.get("name")}
+    for day in itinerary_json.get("days", []):
+        for section in day.get("sections", []):
+            for activity in section.get("activities", []):
+                act_name = activity.get("name", "").lower()
+                if not act_name:
+                    continue
+                match = lookup.get(act_name) or next(
+                    (r for rn, r in lookup.items() if act_name in rn or rn in act_name), None
+                )
+                if match:
+                    if match.get("photo_url") and not activity.get("photo_url"):
+                        activity["photo_url"] = match["photo_url"]
+                    if match.get("google_maps_url"):
+                        activity["google_maps_url"] = match["google_maps_url"]
+                        activity["url"] = match["google_maps_url"]
+    return itinerary_json
+
+
+def _compute_daily_travel_times(itinerary_json: dict, hotel_lat: float, hotel_lng: float) -> dict:
+    """Call Goong Distance Matrix for each day's activity chain and inject travel times."""
+    from ai_travel_agent.tools.goong_tool import GoongApiClient
+
+    _SECTION_ORDER = ["Morning", "Lunch", "Afternoon", "Dinner", "Evening",
+                      "Buổi sáng", "Buổi trưa", "Buổi chiều", "Buổi tối", "Buổi tối muộn"]
+
+    def _rank(label: str) -> int:
+        ll = label.lower()
+        for i, s in enumerate(_SECTION_ORDER):
+            if s.lower() in ll or ll in s.lower():
+                return i
+        return 99
+
+    def _fmt(lat: float, lng: float) -> str:
+        return f"{lat},{lng}"
+
+    hotel_point = (hotel_lat, hotel_lng)
+    client = GoongApiClient()
+
+    for day in itinerary_json.get("days", []):
+        sections_sorted = sorted(day.get("sections", []), key=lambda s: _rank(s.get("label", "")))
+        chain_points = [hotel_point]
+        chain_activities = []
+        for section in sections_sorted:
+            for act in section.get("activities", []):
+                lat, lng = act.get("lat"), act.get("lng")
+                if lat is not None and lng is not None:
+                    chain_points.append((float(lat), float(lng)))
+                    chain_activities.append(act)
+                    break
+        if len(chain_points) < 2:
+            continue
+        origins_str = "|".join(_fmt(p[0], p[1]) for p in chain_points[:-1])
+        dests_str   = "|".join(_fmt(p[0], p[1]) for p in chain_points[1:])
+        try:
+            data = client.get_json("/distancematrix", {"origins": origins_str, "destinations": dests_str, "vehicle": "car"}, timeout=20)
+            rows = data.get("rows", [])
+            for i, act in enumerate(chain_activities):
+                if i >= len(rows):
+                    break
+                elements = rows[i].get("elements", [])
+                if i >= len(elements):
+                    continue
+                el = elements[i]
+                if el.get("status") != "OK":
+                    continue
+                dur = el.get("duration", {}).get("text", "")
+                dist = el.get("distance", {}).get("text", "")
+                if dur:
+                    act["travel"] = f"{dur} ({dist})" if dist else dur
+        except Exception as e:
+            log.warning("Goong distance matrix failed for day %s: %s", day.get("number"), e)
+    return itinerary_json
+
+
+async def _post_plan_saves(state: TravelState, itinerary: dict, md: str) -> None:
+    """Save trip memory + preferences. Inlined from orchestrator._run_planning."""
+    user_id = state.get("user_id")
+    if not user_id:
+        return
+    tp = state["task_packet"]
+
+    # Save legacy deduced preferences
+    try:
+        from ai_travel_agent.api.preferences import extract_preferences_from_trip
+        from ai_travel_agent.db.database import SessionLocal
+        from ai_travel_agent.db.user_repo import get_recent_messages, update_preferences
+        with SessionLocal() as db:
+            past = get_recent_messages(db, user_id=user_id, limit=30)
+            prefs = extract_preferences_from_trip(
+                messages=past, destination=tp["destination"],
+                budget=tp["budget"], days=tp["days"],
+                interests=state.get("preference_packet", {}).get("general_notes", ""),
+            )
+            if prefs:
+                update_preferences(db, user_id=user_id, prefs=prefs)
+    except Exception:
+        pass
+
+    # Save trip memory + HITL place interactions
+    try:
+        from ai_travel_agent.api.orchestrator_models import PreferencePacket
+        from ai_travel_agent.db.database import SessionLocal
+        from ai_travel_agent.db.user_memory import UserMemoryStore
+        memory = UserMemoryStore()
+        with SessionLocal() as db:
+            memory.save_trip(db, user_id=user_id, trip_id=state["trip_id"],
+                             destination=tp["destination"], days=tp["days"],
+                             start_date=tp["start_date"], budget=tp["budget"],
+                             itinerary_json=itinerary, itinerary_md=md,
+                             session_id=tp.get("_session_id"))
+            memory.save_place_interactions(db, user_id=user_id, trip_id=state["trip_id"],
+                                           destination=tp["destination"],
+                                           preference_packet=state["preference_packet"],
+                                           discovery_result=state.get("discovery_result"))
+    except Exception:
+        pass
+
+    # Rebuild inferred behavioral preferences
+    try:
+        from sqlalchemy import text
+        from ai_travel_agent.db.database import SessionLocal
+        from ai_travel_agent.db.user_memory import UserMemoryStore
+        with SessionLocal() as db:
+            rows = db.execute(
+                text("SELECT place_name, place_type, destination, reaction, notes, place_attributes "
+                     "FROM place_interactions WHERE trip_id = :tid AND user_id = :uid"),
+                {"tid": state["trip_id"], "uid": user_id},
+            ).fetchall()
+            interactions = [{"place_name": r[0], "place_type": r[1], "destination": r[2],
+                             "reaction": r[3], "notes": r[4],
+                             "place_attributes": dict(r[5]) if r[5] else None} for r in rows]
+            if interactions:
+                UserMemoryStore().refresh_inferred_preferences(
+                    db, user_id, interactions,
+                    special_requests=tp.get("special_requests", "") or ""
+                )
+    except Exception:
+        pass
+
+
+async def finalize_node(state: TravelState) -> dict:
+    """Inject coords, travel times, restaurant media; save trip memory and preferences."""
+    from ai_travel_agent.api.itinerary_utils import itinerary_json_to_markdown
+
+    itinerary = _inject_coords_from_skeleton(
+        state["itinerary_json"],
+        state.get("ilp_skeleton", {}),
+        state.get("restaurant_result", "{}"),
+        state["hotel_lat"],
+        state["hotel_lng"],
+    )
+    itinerary = _inject_restaurant_media(itinerary, state.get("discovery_result", {}))
+    itinerary = _compute_daily_travel_times(itinerary, state["hotel_lat"], state["hotel_lng"])
+
+    # Inject hotel coords + authoritative Booking URL
+    if "accommodation" in itinerary:
+        accom = itinerary["accommodation"]
+        if not accom.get("lat"):
+            accom["lat"] = state["hotel_lat"]
+            accom["lng"] = state["hotel_lng"]
+        hotel_name = state.get("hotel_name", "")
+        hotel_booking_url = next(
+            (h.get("url") for h in state.get("discovery_result", {}).get("hotels", [])
+             if h.get("name") == hotel_name and h.get("url")),
+            None,
+        )
+        if hotel_booking_url:
+            accom["url"] = hotel_booking_url
+
+    md = itinerary_json_to_markdown(itinerary)
+    await _post_plan_saves(state, itinerary, md)
+
+    log.info("finalize_node done: itinerary has %d days", len(itinerary.get("days", [])))
+    return {"itinerary_json": itinerary, "itinerary_md": md}

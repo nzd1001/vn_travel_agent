@@ -111,3 +111,71 @@ async def test_ilp_optimizer_node_returns_skeleton():
     assert "evening_pool" in result
     assert "Day_1" in result["ilp_skeleton"]
     assert "Day_2" in result["ilp_skeleton"]
+
+
+# Append to test/graph/test_planners.py
+
+@pytest.mark.asyncio
+async def test_restaurant_node_returns_restaurant_result():
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from langchain_core.messages import AIMessage
+    from ai_travel_agent.graph.nodes.planners import restaurant_node
+
+    mock_response = AIMessage(content='{"day_1": {"Lunch": {"name": "Cơm Gà Bà Buội"}}}')
+    mock_response.tool_calls = []
+    mock_llm = MagicMock()
+    mock_llm.ainvoke = AsyncMock(return_value=mock_response)
+    mock_llm.bind_tools = MagicMock(return_value=mock_llm)
+
+    state = {
+        **BASE_PLANNING_STATE,
+        "hotel_name": "Anantara",
+        "hotel_lat": 15.8801,
+        "hotel_lng": 108.3380,
+        "ilp_skeleton": {"Day_1": {"Morning": {"attraction_name": "Old Town", "coordinates": [15.8793, 108.3358]}}},
+        "evening_pool": [],
+    }
+
+    with patch("ai_travel_agent.graph.nodes.planners.ChatOpenAI", return_value=mock_llm):
+        result = await restaurant_node(state)
+
+    assert "restaurant_result" in result
+    assert "Cơm Gà" in result["restaurant_result"]
+
+
+@pytest.mark.asyncio
+async def test_planner_node_returns_itinerary_json():
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from ai_travel_agent.graph.nodes.planners import planner_node
+    from ai_travel_agent.api.itinerary_schema import ItineraryJSON, Day, Accommodation, CostSummary
+
+    mock_itinerary = ItineraryJSON(
+        destination="Hội An",
+        start_date="2026-08-01",
+        days=[Day(number=1, date="2026-08-01", theme="Old Town", weather="sunny",
+                  sections=[], total_cost="500000 VND")],
+        accommodation=Accommodation(name="Anantara", price="150", address="Old Town",
+                                     description="Luxury", total="300"),
+        cost_summary=CostSummary(accommodation_total="300", daily_totals=[],
+                                  grand_total="300", budget="medium", notes=""),
+    )
+
+    mock_llm = MagicMock()
+    mock_llm.ainvoke = AsyncMock(return_value=mock_itinerary)
+
+    state = {
+        **BASE_PLANNING_STATE,
+        "hotel_name": "Anantara",
+        "hotel_lat": 15.8801,
+        "hotel_lng": 108.3380,
+        "ilp_skeleton": {},
+        "evening_pool": [],
+        "restaurant_result": "{}",
+    }
+
+    with patch("ai_travel_agent.graph.nodes.planners.ChatOpenAI") as mock_cls:
+        mock_cls.return_value.with_structured_output = MagicMock(return_value=mock_llm)
+        result = await planner_node(state)
+
+    assert "itinerary_json" in result
+    assert result["itinerary_json"]["destination"] == "Hội An"
