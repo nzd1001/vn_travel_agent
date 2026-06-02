@@ -846,17 +846,32 @@ async def lg_stream(trip_id: str):
                 elif evt == "on_tool_start":
                     yield f"data: {json.dumps({'type': 'tool_call', 'tool': name})}\n\n"
 
-            # Stream ended — determine why
+            # Propagate exception from drain_task if graph failed
+            if drain_task.done() and not drain_task.cancelled():
+                exc = drain_task.exception()
+                if exc:
+                    import traceback as _tb
+                    _tb.print_exc()
+                    raise exc
+
+            # Stream ended cleanly — determine why
             state = await travel_graph.aget_state(config)
-            if state.next:
-                interrupt_val = state.tasks[0].interrupts[0].value if state.tasks else {}
+            tasks_with_interrupts = [t for t in (state.tasks or []) if t.interrupts]
+            if tasks_with_interrupts:
+                # Graph paused at interrupt() — HITL checkpoint
+                interrupt_val = tasks_with_interrupts[0].interrupts[0].value
                 yield f"data: {json.dumps({'type': 'hitl_checkpoint', 'discovery_result': interrupt_val})}\n\n"
+            elif state.next:
+                # Graph has remaining nodes but no interrupt — unexpected state
+                yield f"data: {json.dumps({'type': 'error', 'error': f'Graph stalled at: {list(state.next)}'})}\n\n"
             else:
                 result_json = state.values.get("itinerary_json", {})
                 result_md   = state.values.get("itinerary_md", "")
                 _lg_save_result(trip_id, result_json, result_md)
                 yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': result_json, 'itinerary': result_md})}\n\n"
         except Exception as exc:
+            import traceback as _tb
+            _tb.print_exc()
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
         finally:
             drain_task.cancel()
