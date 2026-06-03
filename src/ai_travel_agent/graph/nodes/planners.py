@@ -121,23 +121,23 @@ def _build_restaurant_task(state: TravelState) -> str:
     skeleton_str = json.dumps(state.get("ilp_skeleton", {}), ensure_ascii=False)
     context = state.get("restaurant_context", "")
     party = f"{tp.get('people') or '?'} people ({tp.get('travel_with') or 'group'})"
+    days = tp['days']
     return (
-        f"Find restaurants for each day of the trip in {tp['destination']}.\n"
+        f"Find restaurants for each of {days} days in {tp['destination']}.\n"
         f"Party: {party}. Start date: {tp['start_date']}.\n"
-        f"Hotel location: lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
-        f"Day schedule skeleton: {skeleton_str[:1000]}\n"
-        f"Days: {tp['days']}. Currency: {currency}.\n"
-        "For lunch: search near the Morning attraction's location.\n"
-        "For dinner: search near the hotel.\n"
-        "Output JSON: {\"day_1\": {\"Lunch\": {...}, \"Dinner\": {...}}, \"day_2\": {...}}\n"
-        "Each restaurant: name, cuisine, must_try_dish, price_range, area, lat, lng, "
-        "google_maps_url, photo_url."
+        f"Hotel: lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
+        f"Day schedule: {skeleton_str[:1000]}\n"
+        f"Currency: {currency}.\n"
+        "Lunch: search Google Maps near each morning attraction. "
+        "Dinner: search Google Maps near the hotel.\n"
+        "Copy lat, lng, google_maps_url, photo_url VERBATIM from tool output."
         + (f"\n\nTraveler food preferences:\n{context}" if context else "")
     )
 
 
 async def restaurant_node(state: TravelState) -> dict:
-    """Research restaurants for each day using SerpAPI Google Maps Search."""
+    """Research restaurants for each day, then extract into structured schema."""
+    from ai_travel_agent.graph.schemas import RestaurantResearchResult
     from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
     tools = [SerpApiMapsSearchTool()]
     llm = ChatOpenAI(model="gpt-4o-mini")
@@ -146,7 +146,24 @@ async def restaurant_node(state: TravelState) -> dict:
         SystemMessage(content=get_agent_prompt("restaurant_researcher")),
         HumanMessage(content=_build_restaurant_task(state)),
     ]
-    result = await run_react_loop(bound_llm, messages, tool_map, max_iterations=10)
+    raw = await run_react_loop(bound_llm, messages, tool_map, max_iterations=10)
+
+    # Structured extraction — enforce MealOutput schema per day
+    try:
+        extract_llm = ChatOpenAI(model="gpt-4o-mini").with_structured_output(RestaurantResearchResult)
+        structured: RestaurantResearchResult = await extract_llm.ainvoke([
+            SystemMessage(content=(
+                "Extract restaurant data from the research text into the schema. "
+                "Keys must be 'day_1', 'day_2', etc. "
+                "Copy lat, lng, google_maps_url, photo_url VERBATIM. Set null if not found."
+            )),
+            HumanMessage(content=raw),
+        ])
+        result = structured.model_dump_json()
+        log.info("restaurant_node: %d days structured", len(structured.days))
+    except Exception as exc:
+        log.warning("restaurant structured extraction failed: %s — using raw", exc)
+        result = raw
     log.info("restaurant_node done (%d chars)", len(result))
     return {"restaurant_result": result}
 
