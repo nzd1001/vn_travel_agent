@@ -8,18 +8,18 @@ class TravelState(TypedDict):
     user_id: str | None
     trip_id: str
 
-    # ── Context extractor outputs (categorized preferences per agent) ───────────
-    hotel_context: str      # accommodation style, location pref, room type
-    activity_context: str   # sightseeing, cultural, outdoor interests
-    restaurant_context: str # food preferences, dietary restrictions, cuisine style
-    flight_context: str     # cabin class pref, flight-specific requests
-    planner_context: str    # full vibe, pacing, all preferences combined
+    # ── Context extractor outputs (structured dicts, one per agent) ─────────────
+    hotel_context: dict      # HotelContext: location_preference, accommodation_style, must_haves
+    activity_context: dict   # ActivityContext: travel_vibe, must_have_places, interests
+    restaurant_context: dict # RestaurantContext: dietary_restrictions, must_try_dishes
+    transport_context: dict  # TransportContext: preferred_mode, cabin_class
+    planner_context: dict    # PlannerContext: pacing, special_occasions, summary
 
     # ── Parallel researcher outputs (each node writes a unique key) ────────────
     hotel_result: str
     activity_result: str
     attraction_result: str
-    flight_result: str     # empty string when no flight needed
+    transport_result: str  # empty string when origin_city not set
 
     # ── Discovery → HITL ──────────────────────────────────────────────────────
     discovery_result: dict     # DiscoveryResult.model_dump()

@@ -26,6 +26,7 @@ class TripInfo(BaseModel):
     special_requests: Optional[str] = None
     language: str = "vi"  # "vi" = Vietnamese, "en" = English; detected from chat language
     origin_city: Optional[str] = None  # departure city; set only when flight is needed
+    transport: Optional[str] = None   # preferred transport mode: flight | car | bus | train | taxi | motorbike
 
 
 class ModificationRequest(BaseModel):

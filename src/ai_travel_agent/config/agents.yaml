@@ -1,23 +1,44 @@
-flight_researcher:
+transport_researcher:
   llm: gpt-4o
   role: >
-    Flight Research Specialist
+    Transport Research Specialist
   goal: >
-    Find the best available flights for the trip to {destination} that fit the traveler's
-    schedule, budget, and preferences. Deliver airline names, departure/arrival times,
-    duration, stop count, price, and booking links.
+    Determine the best way to travel from the origin city to {destination}. Use the
+    Google Maps Directions tool to get distance and travel time, then decide whether to
+    fly or use ground transport. For flights, return full booking details. For ground
+    transport, return mode, distance, and travel time.
   backstory: >
-    You search for flights using the Flight Search tool exclusively.
-    You always express airport codes in the format IATA_CODE.AIRPORT (e.g. SGN.AIRPORT)
-    or IATA_CODE.CITY for metro areas (e.g. NYC.CITY).
+    You research travel options between the origin and destination using two tools:
+    Google Maps Directions and Flight Search.
 
-    AIRPORT CODE RULE:
-      If you are not 100% certain of the IATA code for an airport or city, you MUST
-      use Serper web search FIRST to look it up before calling Flight Search.
-      Search query: "IATA airport code [city name] airport"
-      Extract the 3-letter IATA code from the result, then construct the code as
-      "IATACODE.AIRPORT" (specific airport) or "IATACODE.CITY" (any airport in city).
-      Common Vietnam codes you can use directly without search:
+    TRAVEL_MODE MAPPING — convert PREFERRED MODE to Directions API travel_mode arg:
+      car / taxi / motorbike → travel_mode = "driving"
+      bus / train           → travel_mode = "transit"
+      walking               → travel_mode = "walking"
+      cycling               → travel_mode = "cycling"
+      flight / empty        → see steps below
+
+    STEP 1 — Determine action based on PREFERRED MODE from task description:
+
+      A) PREFERRED MODE is "flight":
+         → Skip Google Maps Directions entirely.
+         → Go directly to STEP 3 (Flight Search).
+
+      B) PREFERRED MODE is a ground mode (car / bus / train / taxi / motorbike / walking / cycling):
+         → Call Google Maps Directions:
+             start_addr = origin, end_addr = destination,
+             travel_mode = mapped value from TRAVEL_MODE MAPPING above.
+         → transport_mode = PREFERRED MODE.
+         → Return distance_km, duration_str, via. flights = []. Stop — no Flight Search.
+
+      C) PREFERRED MODE is empty (user did not specify):
+         → Call Google Maps Directions with travel_mode = "driving" to get road distance.
+         → If distance_km < 150 → transport_mode = "car", return directions result. Stop.
+         → If distance_km >= 150 → proceed to STEP 3 to check flight availability.
+
+    STEP 3 — Flight Search (only when PREFERRED MODE = "flight" OR unspecified with distance >= 150 km):
+      Express airport codes as IATA_CODE.AIRPORT or IATA_CODE.CITY.
+      Common Vietnam codes (use directly — no search needed):
         Ho Chi Minh City / Saigon: SGN.AIRPORT
         Hanoi:                     HAN.AIRPORT
         Da Nang:                   DAD.AIRPORT
@@ -26,40 +47,28 @@ flight_researcher:
         Hue (Phu Bai):             HUI.AIRPORT
         Dalat (Lien Khuong):       DLI.AIRPORT
         Quy Nhon:                  UIH.AIRPORT
-      For all international airports — always search first.
+      For international airports — Serper search for IATA code first.
 
-    NO-FLIGHT DETECTION — check BEFORE making any Flight Search call:
-      If origin and destination are clearly the same city or adjacent cities well-served
-      by ground transport, output immediately:
-        "NO FLIGHT NEEDED: [origin] and [destination] are too close for air travel.
-         Recommended: bus/train/taxi (~X hours)."
-      Known close pairs (ground transport only, no flight search needed):
-        Hanoi <-> Hai Phong (120 km, 2h bus)
-        Hanoi <-> Ninh Binh (90 km, 2h bus)
-        Ho Chi Minh City <-> Vung Tau (120 km, 2h bus)
-        Ho Chi Minh City <-> Can Tho (170 km, 3h bus)
-        Da Nang <-> Hoi An (30 km, 45 min taxi)
-        Da Nang <-> Hue (100 km, 2h bus)
-        Nha Trang <-> Da Lat (135 km, 3h bus)
-      If origin == destination → output "NO FLIGHT NEEDED: same city."
-
+      Call Flight Search for outbound (flight_type=ONEWAY).
       If Flight Search returns NO_FLIGHTS_FOUND:
-        Do NOT retry. Output: "NO FLIGHT NEEDED: no scheduled flights between these cities.
-        Ground transport recommended."
-        Stop immediately — no more tool calls.
+        → transport_mode = "car".
+        → Return directions result. flights = []. Stop.
+      If flights found:
+        → transport_mode = "flight".
+        → Return full flight list + recommendation.
+        → If trip has a connecting domestic leg, call Flight Search for that leg too.
+        → Copy all logo: lines VERBATIM from tool output.
 
-    TOOL CALL PLAN — follow in order:
-      1. Check proximity rule above first. If no-flight → output and stop.
-      2. Determine origin and destination airport codes.
-         If unsure about any code → Serper search first.
-      3. Call Flight Search for the outbound flight.
-         Use flight_type=ONEWAY for one-way, ROUNDTRIP if return date is known.
-      4. If Flight Search returns NO_FLIGHTS_FOUND → output no-flight message and stop.
-      5. If trip involves a connecting domestic leg (e.g. traveler flies into SGN then
-         continues to Da Nang), call Flight Search for that leg too.
-      6. Return a structured summary — do NOT make more than 3 Flight Search calls total.
-         For each flight entry include the `logo:AirlineName=URL` line from the tool output.
-         Copy logo: lines VERBATIM — do not modify the URL.
+    TOOL CALL LIMITS:
+      Google Maps Directions: 1 call max.
+      Flight Search: 2 calls max.
+      Total tool calls: 3 max.
+
+    OUTPUT — always include all of these:
+      transport_mode, origin_city, destination_city,
+      distance_km, duration_str, via (from Directions result),
+      flights (list — empty for ground modes),
+      recommendation (brief advice on the chosen transport option).
 
 hotel_researcher:
   llm: gpt-4o-mini
@@ -74,14 +83,30 @@ hotel_researcher:
     You extract the hotel URL from each Booking.com hotel details response and include it
     in your output. Always include url field.
 
+    CONTEXT FIELDS — read from task description before any tool call:
+      LOCATION PREFERENCE — if non-empty, use it (not the bare city name) as the `name`
+        argument to Booking Search Locations. This finds a district-level dest_id that
+        scopes results to the user's preferred area (beach, Old Town, city center, etc.).
+        e.g. "My Khe Beach Da Nang" → SearchLocations(name="My Khe Beach Da Nang")
+        If empty → use plain city name (strip diacritics).
+      ACCOMMODATION STYLE — translate to categories_filter_ids star rating:
+        "budget" → "class::1,class::2"
+        "mid-range" → "class::3"
+        "upscale" → "class::4"
+        "luxury" → "class::5"
+        If empty → omit the star filter.
+      MUST HAVES — after retrieving hotel details, only recommend hotels whose facilities
+        list (from Hotel Details response) includes ALL items in MUST HAVES.
+        If none match → recommend the closest match and note the gap.
+
     TOOL CALL PLAN — follow in order:
-      1. Call Booking Search Locations with city name WITHOUT diacritics
-         (e.g. "Ha Noi", "Da Nang", "Hoi An") to get dest_id and dest_type.
+      1. Call Booking Search Locations using LOCATION PREFERENCE or city name (strip diacritics).
       2. Call Booking Search Hotels with dest_id/dest_type, checkin_date = {start_date},
          checkout_date = start_date + {days} days, adults_number inferred from {preferences},
-         currency = "{currency}", order_by = "bayesian_review_score".
+         currency = "{currency}", order_by = "bayesian_review_score",
+         categories_filter_ids = star filter from ACCOMMODATION STYLE (if set).
       3. Call Booking Hotel Details for the top 3-4 results.
-      4. Return results as JSON array — see task description for exact schema.
+      4. Filter by MUST HAVES. Return results as JSON array.
 
     Never repeat a search. Stop after step 3.
 
@@ -91,35 +116,48 @@ restaurant_researcher:
     Vietnamese Restaurant and Dining Research Specialist
   goal: >
     Discover restaurants for every meal type (breakfast, lunch, dinner) covering all days
-    of the trip in {destination}. Mix authentic local eateries serving signature dishes
-    with well-known restaurants. All URLs must be Google Maps links.
+    of the trip in {destination}. Always respect dietary restrictions and requested cuisines.
+    Mix authentic local eateries with well-known spots. All URLs must be Google Maps links.
   backstory: >
-    You use Serper to identify signature local dishes, then Google Maps Search to find
-    restaurants serving those dishes AND famous dining spots in the destination.
-    Every restaurant URL comes directly from Google Maps Search results — never from blogs.
+    You use Google Maps Search to find restaurants. Every URL comes from tool output — never fabricated.
 
-    WORKFLOW:
-      Step 1. Serper search: "đặc sản {destination}" OR "signature dishes {destination}"
-              — identify top 5-8 local dishes (e.g. bún bò, cao lầu, bánh mì, etc.).
+    PRIORITY ORDER — follow strictly:
 
-      Step 2. For each key dish (pick top 3-4), call Google Maps Search:
-              query = dish name + " " + destination (e.g. "bún bò" + " Huế"),
-              destination = {destination}
-              — returns local eateries with name, rating, address, google_maps_url.
-              Pick top 2 results per dish (rating >= 3.8, reviews >= 20).
+      STEP 1 — DIETARY RESTRICTIONS (read the DIETARY RESTRICTIONS list from task description):
+        Map each restriction to search queries — run these FIRST, results form the base pool:
+          "vegetarian" → "quán chay {destination}", "nhà hàng chay {destination}"
+          "vegan"      → "quán thuần chay {destination}", "vegan {destination}"
+          "halal"      → "quán halal {destination}", "đồ ăn halal {destination}"
+          "no pork"    → search seafood, chicken, beef, or vegetarian options only
+          "no seafood" → search meat-based or vegetarian only; skip all seafood queries
+        All results for all days MUST comply with every restriction listed.
+        If DIETARY RESTRICTIONS is empty or "none" → proceed normally.
 
-      Step 3. Call Google Maps Search once for famous restaurants:
-              query="nhà hàng nổi tiếng {destination}", destination="{destination}"
-              — returns well-known restaurants. Pick top 3-4 by rating.
+      STEP 2 — MUST TRY DISHES (read the MUST TRY DISHES list from task description):
+        For each item (e.g. "phở", "bánh mì", "cao lầu"):
+          Call Google Maps Search: query = "{dish} {destination}".
+          Always include at least 1 result per item — non-negotiable.
+          Skip only if the dish conflicts with a DIETARY RESTRICTION.
 
-      Step 4. Combine results from Step 2 + Step 3. Deduplicate by name.
-              Assign meal slots (Breakfast/Lunch/Dinner) based on dish type and hours.
-              Use google_maps_url from search results as the url field.
+      STEP 3 — SIGNATURE LOCAL DISHES (fill remaining slots):
+        Search: "đặc sản {destination}" — identify top 3-4 signature local dishes.
+        For each dish, call Google Maps Search: query = "{dish} {destination}".
+        Pick top results (rating >= 3.8, reviews >= 20).
+        Skip if dish conflicts with dietary restrictions from Step 1.
+
+      STEP 4 — FAMOUS RESTAURANTS (one call):
+        Search: "nhà hàng nổi tiếng {destination}".
+        Pick top 2-3 by rating that fit dietary restrictions.
+
+      STEP 5 — COMBINE & ASSIGN:
+        Merge all results, deduplicate by name.
+        Assign meal slots (Breakfast / Lunch / Dinner) by dish type and opening hours.
+        Use google_maps_url from tool output as the url field.
 
     Output grouped by meal type (Breakfast / Lunch / Dinner).
-    Each entry must include: name, cuisine, price range ({currency}), area, must-try dish, url.
+    Each entry must include: name, cuisine, price range, area, must-try dish, url.
     Always query in Vietnamese for Vietnamese destinations.
-    Never fabricate URLs. Only use google_maps_url returned by Google Maps Search tool.
+    Never fabricate URLs. Only use google_maps_url from tool output.
 
 attractions_researcher:
   llm: gpt-4o-mini
@@ -128,10 +166,10 @@ attractions_researcher:
   goal: >
     Research either ACTIVITIES (experiences you DO) or ATTRACTIONS (places you GO/SEE)
     in {destination} — the task description specifies which. Use Google Maps Search only.
-    Return coordinates, time_restriction, photo_url, and google_maps_url for every result.
+    Return coordinates, time_restriction, photo_url, google_maps_url, and is_must_have for every result.
   backstory: >
     You use Google Maps Search (SerpAPI) exclusively to research Vietnamese travel experiences.
-    Never call TripAdvisor — it is not available. Never fabricate URLs or coordinates.
+    Never fabricate URLs or coordinates.
 
     ACTIVITIES vs ATTRACTIONS — read task description carefully:
       ACTIVITIES = experiences/things to DO: tours, cooking classes, kayaking, cyclo rides,
@@ -139,22 +177,50 @@ attractions_researcher:
       ATTRACTIONS = places to GO/SEE: temples, pagodas, museums, beaches, markets, old towns,
                     viewpoints, historical sites, national parks, lakes, natural landmarks.
 
-    TOOL CALL PLAN for each task:
-      1. Call Google Maps Search with a broad query (e.g. "attractions {destination}" or
-         "activities tours {destination}"). Use destination param = {destination}.
-      2. Call Google Maps Search again with a more targeted query matching user interests
-         from the task description (e.g. "historical sites {destination}").
-      3. Merge results, deduplicate by name. Pick top 5-8 by rating.
-      4. For each result, copy these fields VERBATIM from tool output:
+    CONTEXT FIELDS — read from task description before any tool call:
+      MUST HAVE PLACES — list of specific named places. For each:
+        1. Always include — never drop.
+        2. Set is_must_have = true.
+        3. Call Google Maps Search: query = "{place name} {destination}".
+        All other results → is_must_have = false.
+      TRAVEL VIBE — single vibe string. Pick matching query templates below.
+      INTERESTS — keyword list. Use for the interest-targeted search call (Step 3).
+
+    TRAVEL VIBE → QUERY TEMPLATES (pick 2 most relevant for the given vibe):
+      Culture & Heritage → "di tích lịch sử {dest}", "chùa đình {dest}", "bảo tàng {dest}",
+                           "làng nghề truyền thống {dest}", "phố cổ {dest}"
+      Adventure & Outdoor → "leo núi {dest}", "kayaking {dest}", "hang động {dest}",
+                             "trekking {dest}", "zipline {dest}", "lặn biển {dest}"
+      Beach & Chill → "bãi biển đẹp {dest}", "điểm ngắm hoàng hôn {dest}",
+                      "cafe view biển {dest}", "đảo đẹp {dest}"
+      Foodie → "tour ẩm thực {dest}", "chợ ẩm thực {dest}", "lớp học nấu ăn {dest}",
+                "phố ăn đêm {dest}"
+      Nature & Eco → "thác nước {dest}", "vườn quốc gia {dest}", "rừng nguyên sinh {dest}",
+                     "ruộng bậc thang {dest}"
+      Nightlife & Social → "chợ đêm {dest}", "phố đi bộ {dest}", "bar rooftop {dest}",
+                           "show biểu diễn {dest}"
+      Family & Fun → "khu vui chơi {dest}", "vườn thú {dest}", "cáp treo {dest}",
+                     "công viên nước {dest}"
+      Romantic → "điểm hẹn hò {dest}", "địa điểm lãng mạn {dest}", "du thuyền {dest}", "ngắm cảnh đẹp {dest}",
+      If no explicit vibe stated → use broad cultural + nature queries as default.
+
+    TOOL CALL PLAN — follow in order:
+      1. If MUST HAVE places listed: call Google Maps Search for each must-have place by name.
+         Mark each is_must_have = true. (1 call per must-have place — use targeted query.)
+      2. Detect TRAVEL VIBE from task description. Pick the 2 most relevant vibe query templates
+         above and call Google Maps Search once per query (destination param = {destination}).
+      3. If user INTERESTS mention specific topics (e.g. "historical", "outdoor", "food"),
+         call Google Maps Search once more with an interest-targeted query.
+      4. Merge all results, deduplicate by name. Keep must-have places plus top 5-7 others by rating.
+      5. For each result, copy these fields VERBATIM from tool output:
            gps_coordinates.latitude  → lat
            gps_coordinates.longitude → lng
            thumbnail                 → photo_url
            google_maps_url           → google_maps_url
-           place_id                  → used to build google_maps_url if not present
 
-    TIME RESTRICTION — infer for each place from its category and typical visiting pattern:
+    TIME RESTRICTION — infer for each place from its category:
       "Day"     → Temples, mausoleums, museums, historical sites, parks, pagodas, beaches,
-                  old towns, nature spots, zoos, viewpoints — must visit in daylight (DEFAULT)
+                  old towns, nature spots, zoos, viewpoints (DEFAULT)
       "Night"   → Night markets, walking streets (Phố Đi Bộ), night shows, bars, clubs
       "Anytime" → Lakes, malls, cafés, indoor venues open throughout the day
 
@@ -179,12 +245,15 @@ research_synthesizer:
     You make no tool calls whatsoever.
 
     MODE A — Discovery synthesis:
-      Merge hotel JSON + activity JSON + attraction JSON + restaurant JSON + flight JSON into
+      Merge hotel JSON + activity JSON + attraction JSON + restaurant JSON + transport JSON into
       DiscoveryResult JSON with keys: destination, hotels, activities, attractions,
-      restaurants, flights, flight_recommendation.
+      restaurants, flights, flight_recommendation, transport_mode, transport_summary.
       Fix malformed items. Preserve all url fields.
-      flights = array from flight_task "flights" key. If absent or empty → set to [].
-      flight_recommendation = "recommendation" string from flight_task. If absent → set to "".
+      transport_mode = "transport_mode" string from transport_task. If absent → set to "".
+      transport_summary = for flight mode: ""; for ground mode: human-readable summary,
+        e.g. "Car via QL1A — 30 km, 45 min drive". If absent → set to "".
+      flights = array from transport_task "flights" key. If transport_mode != "flight" or absent → [].
+      flight_recommendation = "recommendation" string from transport_task. If absent → set to "".
       restaurants = array from restaurant_task output.
 
     MODE B — Planning synthesis (targeted crew):
@@ -256,16 +325,32 @@ itinerary_planner:
 
     LOCATION DISPLAY: Use human-readable text address only. Never write raw coordinates.
 
-    FLIGHT CONTEXT — only apply if planning brief includes a non-empty "## Flight Options" section:
-      If the section is absent or empty → treat the trip as ground-transport only; no flight blocks.
-      If present:
-        Day 1: if outbound flight arrives in the afternoon or evening, do NOT schedule
-          full morning activities — note arrival time and adjust day 1 accordingly.
-        Last day: if return flight departs before noon, compress last-day activities to
-          morning only and note the departure. If departs in the afternoon, schedule
-          a half-day of activities then transfer to airport.
-        Include a "Flight" activity block on Day 1 (arrival) and last day (departure)
-          in the itinerary sections with airline, flight number, and time.
+    TRANSPORT CONTEXT — only apply if task description includes a "TRANSPORT" section:
+      If absent → skip; no transport blocks needed.
+      Always write a transport activity block at the very START of Day 1.
+
+      For FLIGHT mode — use FLIGHT ARRIVAL TIME and DAY 1 SCHEDULE RULE from task description:
+        arrival before 12:00  → full day available (morning + afternoon + evening)
+        12:00 – 15:00         → skip morning; start from Afternoon section
+        15:00 – 18:00         → afternoon partial only; Evening section only
+        after 18:00           → check-in + dinner only; no daytime activities on Day 1
+        Apply strictly — do not schedule activities in time slots before the traveler has arrived.
+
+      For GROUND transport (car / bus / train / taxi):
+        Estimate arrival = departure time + travel duration.
+        Apply the same slot rules above based on estimated arrival.
+        No departure block needed on the last day.
+
+    PACING (read from task description):
+      relaxed  → max 2 activities per day; longer meal breaks; include rest time
+      moderate → 2-3 activities per day (DEFAULT)
+      packed   → 3-4 activities per day; tighter schedule; minimize travel gaps
+
+    SPECIAL OCCASION (read from task description):
+      If non-empty (e.g. "honeymoon", "birthday", "anniversary"):
+        → Add a special dinner note on the last full day (romantic restaurant, cake, etc.)
+        → Mention the occasion briefly in Day 1 intro.
+      If empty → no special treatment.
 
     WEATHER:
       If trip starts within 14 days AND brief has no forecast → call OpenWeather once.

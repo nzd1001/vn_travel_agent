@@ -748,6 +748,7 @@ class LangGraphStartRequest(_BaseModel):
     special_requests: _Optional[str] = None
     language: str = "vi"
     origin_city: _Optional[str] = None
+    transport: _Optional[str] = None   # preferred transport mode (flight | car | bus | train | taxi | motorbike)
     session_id: _Optional[str] = None
 
 
@@ -818,7 +819,7 @@ async def lg_preferences(trip_id: str, packet: PreferencePacket):
 _PLAN_NODES = {
     "context_extractor",
     "hotel_researcher", "activity_researcher", "attraction_researcher",
-    "flight_researcher", "synthesizer", "hitl_checkpoint",
+    "transport_researcher", "synthesizer", "hitl_checkpoint",
     "geocode_hotel", "ilp_optimizer", "restaurant", "planner", "finalize",
 }
 
@@ -851,12 +852,12 @@ async def lg_stream(trip_id: str):
             "hotel_context":      "",
             "activity_context":   "",
             "restaurant_context": "",
-            "flight_context":     "",
+            "transport_context":  "",
             "planner_context":    "",
             "hotel_result":       "",
             "activity_result":    "",
             "attraction_result":  "",
-            "flight_result":      "",
+            "transport_result":   "",
         }
 
     config = {"configurable": {"thread_id": trip_id}}

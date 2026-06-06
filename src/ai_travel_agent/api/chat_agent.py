@@ -33,13 +33,14 @@ Collect through natural conversation (ask 1-2 things at a time):
    If people=2 → clarify couple vs friends.
 7. Interests / preferences (trip vibe, pace)
 8. Special requests or must-see places (named food, place, activities that must included in the trip)
-9. Origin city (where they depart from) — ask ONLY if the trip clearly requires a flight
-   (e.g. destination is far from any city they've mentioned, or they mention flying).
-   If the user is doing a local trip, a road trip, or doesn't mention flying — do NOT ask.
-   If they say they are flying or ask about flights → set origin_city to their departure city.
-   If not relevant → omit origin_city entirely (leave it null).
+9. Origin city (where they are departing from) — REQUIRED. Always ask which city they are
+   starting their journey from. Set origin_city to that city name.
+10. Transport preference — ask AFTER origin_city is known.
+    Ask naturally: "How are you planning to get there — by plane, car, bus, or train?"
+    Set transport to one of: flight, car, bus, train, taxi, motorbike.
+    If user genuinely doesn't know or doesn't care → omit transport (leave it null; system auto-decides).
 
-Be warm and concise. When you have destination, days, start_date, budget, number of travelers, and travel_with
+Be warm and concise. When you have destination, days, start_date, budget, number of travelers, travel_with, origin_city, and transport
 summarize what you've gathered AND (if an inferred profile is provided below under
 "## Inferred Travel Profile") surface those preferences to the user for confirmation.
 Example (EN): "Based on your past trips, you seem to enjoy eco-lodges and street food,
@@ -101,15 +102,19 @@ _CONFIRM_TOOL = {
                 },
                 "origin_city": {
                     "type": "string",
+                    "description": "City the traveler is departing FROM. Always required — ask the user which city they start from.",
+                },
+                "transport": {
+                    "type": "string",
+                    "enum": ["flight", "car", "bus", "train", "taxi", "motorbike"],
                     "description": (
-                        "City the traveler is depart FROM. "
-                        "Set ONLY when the trip requires a flight — i.e. the user mentions flying, "
-                        "asks about flights, or the origin and destination are clearly far apart. "
-                        "Leave unset (omit) for local trips, road trips, or when no flight is needed."
+                        "User's preferred transport mode from origin to destination. "
+                        "Set when the user specifies how they want to travel. "
+                        "Omit if the user doesn't know or doesn't care — system will auto-decide."
                     ),
                 },
             },
-            "required": ["destination", "days", "start_date", "budget", "people", "travel_with", "language"],
+            "required": ["destination", "days", "start_date", "budget", "people", "travel_with", "language", "origin_city"],
         },
     },
 }
@@ -248,7 +253,8 @@ def chat(
                     f"📍 **Destination:** {dest}\n"
                     f"📅 **Duration:** {days} days starting {args['start_date']}\n"
                     f"💰 **Budget:** {args['budget']}\n"
-                    + (f"✈️ **Flying from:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
+                    + (f"🚀 **From:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
+                    + (f"🚗 **Transport:** {args.get('transport').replace('_', ' ').title()}\n" if args.get("transport") else "")
                     + (f"👥 **Travelers:** {args.get('people')} ({args.get('travel_with', '').replace('_', ' ')})\n" if args.get("people") else "")
                     + (f"🎯 **Interests:** {args.get('interests')}\n" if args.get("interests") else "")
                     + (f"✨ **Special requests:** {args.get('special_requests')}\n" if args.get("special_requests") else "")
@@ -260,7 +266,8 @@ def chat(
                     f"📍 **Điểm đến:** {dest}\n"
                     f"📅 **Thời gian:** {days} ngày bắt đầu từ {args['start_date']}\n"
                     f"💰 **Ngân sách:** {args['budget']}\n"
-                    + (f"✈️ **Xuất phát từ:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
+                    + (f"🚀 **Xuất phát từ:** {args.get('origin_city')}\n" if args.get("origin_city") else "")
+                    + (f"🚗 **Phương tiện:** {args.get('transport', '').replace('_', ' ').title()}\n" if args.get("transport") else "")
                     + (f"👥 **Số người:** {args.get('people')} ({_travel_with_vi(args.get('travel_with', ''))})\n" if args.get("people") else "")
                     + (f"🎯 **Sở thích:** {args.get('interests')}\n" if args.get("interests") else "")
                     + (f"✨ **Yêu cầu đặc biệt:** {args.get('special_requests')}\n" if args.get("special_requests") else "")

@@ -40,6 +40,7 @@ class PlaceOutput(BaseModel):
     area: str = ""
     duration_hours: Optional[float] = None
     season_note: Optional[str] = None
+    is_must_have: bool = Field(False, description="True when this place was explicitly named by the user in their request")
 
 class ActivityResearchResult(BaseModel):
     activities: list[PlaceOutput] = Field(description="5-8 activities (things to DO)")
@@ -48,7 +49,7 @@ class AttractionResearchResult(BaseModel):
     attractions: list[PlaceOutput] = Field(description="5-8 attractions (places to SEE)")
 
 
-# ── Flight researcher ─────────────────────────────────────────────────────────
+# ── Transport researcher ──────────────────────────────────────────────────────
 
 class FlightOutput(BaseModel):
     id: str = Field(description="Short unique ID, e.g. 'f1', 'f2'")
@@ -65,9 +66,19 @@ class FlightOutput(BaseModel):
     logo_url: str = ""
     booking_url: str = ""
 
-class FlightResearchResult(BaseModel):
-    flights: list[FlightOutput] = Field(default_factory=list)
-    recommendation: str = Field("", description="Brief recommendation on best option")
+class TransportResearchResult(BaseModel):
+    transport_mode: str = Field("flight", description="flight | car | bus | train | taxi | motorbike")
+    origin_city: str = ""
+    destination_city: str = ""
+    distance_km: Optional[float] = Field(None, description="Road distance in km from Directions API")
+    duration_str: str = Field("", description="Human-readable travel time, e.g. '45 min' or '3 hr 20 min'")
+    duration_s: Optional[int] = Field(None, description="Travel time in seconds from Directions API")
+    via: str = Field("", description="Route description, e.g. 'via QL1A'")
+    flights: list[FlightOutput] = Field(default_factory=list, description="Populated only for flight mode")
+    recommendation: str = Field("", description="Brief recommendation or ground transport advice")
+
+# Keep alias for any remaining internal references
+FlightResearchResult = TransportResearchResult
 
 
 # ── Restaurant researcher ─────────────────────────────────────────────────────

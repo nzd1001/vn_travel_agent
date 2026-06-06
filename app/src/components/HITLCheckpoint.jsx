@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import './HITLCheckpoint.css';
 
 const REACTIONS = [
@@ -89,6 +89,7 @@ function HitlCard({ card, selection, onReact, onNote }) {
 
       <div className="hitl-card__header">
         <span className="hitl-card__name">{card.name}</span>
+        {card.is_must_have && <span className="hitl-card__must-badge">⭐ Must Visit</span>}
         {card.price && <span className="hitl-card__price">{card.price}</span>}
       </div>
 
@@ -211,8 +212,19 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
 
   const [selectedHotelId, setSelectedHotelId] = useState(null);
   const [hotelNotes, setHotelNotes] = useState({});
-  const [selections, setSelections] = useState({});
   const [generalNotes, setGeneralNotes] = useState('');
+
+  const initialSelections = useMemo(() => {
+    const init = {};
+    [...activities, ...attractions].forEach(card => {
+      if (card.is_must_have) {
+        init[card.id] = { preference: 'must_have', notes: '' };
+      }
+    });
+    return init;
+  }, [activities, attractions]);
+
+  const [selections, setSelections] = useState(initialSelections);
 
   const handleHotelSelect = useCallback((id) => {
     setSelectedHotelId(prev => prev === id ? null : id);

@@ -160,3 +160,108 @@ class SerpApiMapsSearchTool(BaseTool):
         except Exception as exc:
             logger.warning("SerpApiMapsSearchTool failed for %r: %s", query, exc)
             return json.dumps({"error": str(exc), "results": []})
+
+
+# ── Directions tool ───────────────────────────────────────────────────────────
+
+class SerpApiDirectionsInput(BaseModel):
+    start_addr: str = Field(description="Origin address or place name, e.g. 'Sân bay Đà Nẵng'")
+    end_addr: str = Field(description="Destination address or place name, e.g. 'Hội An Ancient Town'")
+    travel_mode: str = Field(
+        default="driving",
+        description="One of: driving, transit, walking, cycling",
+    )
+
+    @field_validator("start_addr", "end_addr", "travel_mode", mode="before")
+    @classmethod
+    def coerce_to_str(cls, v):
+        if isinstance(v, dict):
+            for key in ("value", "default", "description"):
+                if isinstance(v.get(key), str) and v[key]:
+                    return v[key]
+            return str(next(iter(v.values()), ""))
+        return v
+
+
+class SerpApiDirectionsTool(BaseTool):
+    name: str = "Google Maps Directions"
+    description: str = (
+        "Get directions and travel time between two locations via Google Maps. "
+        "Returns fastest route summary (via, distance, duration, tolls) and "
+        "travel time estimates for driving/transit/walking/cycling. "
+        "Pass plain address strings only — do NOT pass schema objects or dicts."
+    )
+    args_schema: Type[BaseModel] = SerpApiDirectionsInput
+
+    def _run(self, start_addr: str, end_addr: str, travel_mode: str = "driving") -> str:
+        if not SERPAPI_KEY:
+            return json.dumps({"error": "SERPAPI_KEY not set"})
+
+        params = {
+            "engine": "google_maps_directions",
+            "start_addr": start_addr,
+            "end_addr": end_addr,
+            "hl": "vi",
+            "gl": "vn",
+            "api_key": SERPAPI_KEY,
+        }
+
+        try:
+            for _attempt in range(2):
+                try:
+                    r = requests.get(SERPAPI_BASE, params=params, timeout=30)
+                    break
+                except requests.exceptions.Timeout:
+                    if _attempt == 1:
+                        raise
+                    logger.warning("SerpAPI directions timeout on attempt 1, retrying…")
+            r.raise_for_status()
+            data = r.json()
+
+            places = data.get("places_info", [])
+            start_info = places[0] if len(places) > 0 else {}
+            end_info = places[1] if len(places) > 1 else {}
+
+            directions = data.get("directions", [])
+            route = next(
+                (d for d in directions if d.get("travel_mode", "").lower() == travel_mode.lower()),
+                directions[0] if directions else {},
+            )
+
+            fastest_route = {
+                "via": route.get("via", ""),
+                "distance_m": route.get("distance"),
+                "duration_s": route.get("duration"),
+                "formatted_distance": route.get("formatted_distance", ""),
+                "formatted_duration": route.get("formatted_duration", ""),
+                "extensions": route.get("extensions", []),
+            }
+
+            all_mode_durations = [
+                {
+                    "travel_mode": d.get("travel_mode", ""),
+                    "duration_s": d.get("duration"),
+                    "formatted_duration": d.get("formatted_duration", ""),
+                }
+                for d in data.get("durations", [])
+            ]
+
+            return json.dumps(
+                {
+                    "start": {
+                        "address": start_info.get("address", start_addr),
+                        "gps_coordinates": start_info.get("gps_coordinates", {}),
+                    },
+                    "end": {
+                        "address": end_info.get("address", end_addr),
+                        "gps_coordinates": end_info.get("gps_coordinates", {}),
+                    },
+                    "fastest_route": fastest_route,
+                    "all_mode_durations": all_mode_durations,
+                },
+                ensure_ascii=False,
+            )
+
+        except Exception as exc:
+            logger.warning("SerpApiDirectionsTool failed %r→%r: %s", start_addr, end_addr, exc)
+            return json.dumps({"error": str(exc)})

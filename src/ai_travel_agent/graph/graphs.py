@@ -12,8 +12,8 @@ from ai_travel_agent.graph.nodes.planners import (
 from ai_travel_agent.graph.nodes.researchers import (
     activity_researcher_node,
     attraction_researcher_node,
-    flight_researcher_node,
     hotel_researcher_node,
+    transport_researcher_node,
 )
 from ai_travel_agent.graph.nodes.context_extractor import context_extractor_node
 from ai_travel_agent.graph.nodes.synthesizer import (
@@ -24,14 +24,14 @@ from ai_travel_agent.graph.state import ModificationState, TravelState
 
 
 def _route_researchers(state: TravelState) -> list[Send]:
-    """Fan-out to parallel researcher nodes. Includes flight only when origin_city set."""
+    """Fan-out to parallel researcher nodes. Includes transport only when origin_city set."""
     sends = [
         Send("hotel_researcher", state),
         Send("activity_researcher", state),
         Send("attraction_researcher", state),
     ]
     if state["task_packet"].get("origin_city"):
-        sends.append(Send("flight_researcher", state))
+        sends.append(Send("transport_researcher", state))
     return sends
 
 
@@ -46,7 +46,7 @@ def build_travel_graph() -> StateGraph:
     g.add_node("hotel_researcher",      hotel_researcher_node)
     g.add_node("activity_researcher",   activity_researcher_node)
     g.add_node("attraction_researcher", attraction_researcher_node)
-    g.add_node("flight_researcher",     flight_researcher_node)
+    g.add_node("transport_researcher",   transport_researcher_node)
     g.add_node("synthesizer",           synthesizer_node)
     g.add_node("hitl_checkpoint",       hitl_checkpoint_node)
     g.add_node("geocode_hotel",         geocode_hotel_node)
@@ -61,7 +61,7 @@ def build_travel_graph() -> StateGraph:
     g.add_edge("hotel_researcher",       "synthesizer")
     g.add_edge("activity_researcher",    "synthesizer")
     g.add_edge("attraction_researcher",  "synthesizer")
-    g.add_edge("flight_researcher",      "synthesizer")
+    g.add_edge("transport_researcher",   "synthesizer")
 
     g.add_edge("synthesizer",     "hitl_checkpoint")
     g.add_edge("hitl_checkpoint", "geocode_hotel")

@@ -121,6 +121,17 @@
   color: var(--text);
   line-height: 1.3;
 }
+.hitl-card__must-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .hitl-card__price {
   font-size: 0.78rem;
   color: var(--gold);

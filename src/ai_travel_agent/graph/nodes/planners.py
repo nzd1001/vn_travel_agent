@@ -115,23 +115,30 @@ async def ilp_optimizer_node(state: TravelState) -> dict:
 
 # ── Restaurant node ────────────────────────────────────────────────────────────
 
+def _fmt_list(items: list) -> str:
+    return ", ".join(items) if items else "none"
+
+
 def _build_restaurant_task(state: TravelState) -> str:
     tp = state["task_packet"]
     currency = "VND" if tp.get("language", "vi") == "vi" else "USD"
     skeleton_str = json.dumps(state.get("ilp_skeleton", {}), ensure_ascii=False)
-    context = state.get("restaurant_context", "")
+    ctx = state.get("restaurant_context") or {}
     party = f"{tp.get('people') or '?'} people ({tp.get('travel_with') or 'group'})"
     days = tp['days']
     return (
         f"Find restaurants for each of {days} days in {tp['destination']}.\n"
         f"Party: {party}. Start date: {tp['start_date']}.\n"
         f"Hotel: lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
+        f"Currency: {currency}.\n\n"
+        f"DIETARY RESTRICTIONS: {_fmt_list(ctx.get('dietary_restrictions') or [])}\n"
+        f"MUST TRY DISHES: {_fmt_list(ctx.get('must_try_dishes') or [])}\n\n"
         f"Day schedule: {skeleton_str[:1000]}\n"
-        f"Currency: {currency}.\n"
         "Lunch: search Google Maps near each morning attraction. "
         "Dinner: search Google Maps near the hotel.\n"
+        "Follow your PRIORITY ORDER: dietary restrictions first, then must-try dishes, "
+        "then signature local dishes, then famous spots.\n"
         "Copy lat, lng, google_maps_url, photo_url VERBATIM from tool output."
-        + (f"\n\nTraveler food preferences:\n{context}" if context else "")
     )
 
 
@@ -150,7 +157,9 @@ async def restaurant_node(state: TravelState) -> dict:
 
     # Structured extraction — enforce MealOutput schema per day
     try:
-        extract_llm = ChatOpenAI(model="gpt-4o-mini").with_structured_output(RestaurantResearchResult)
+        extract_llm = ChatOpenAI(model="gpt-4o-mini").with_structured_output(
+            RestaurantResearchResult, method="function_calling"
+        )
         structured: RestaurantResearchResult = await extract_llm.ainvoke([
             SystemMessage(content=(
                 "Extract restaurant data from the research text into the schema. "
@@ -182,26 +191,57 @@ def _build_planner_task(state: TravelState) -> str:
     restaurants_str = state.get("restaurant_result", "{}")
     evening_str = json.dumps(state.get("evening_pool", []), ensure_ascii=False)
 
-    # Include flight info if discovery found flights
+    # Build transport section from discovery result
     disc = state.get("discovery_result", {})
+    transport_mode = disc.get("transport_mode", "")
+    transport_summary = disc.get("transport_summary", "")
     flights = disc.get("flights", [])
     flight_rec = disc.get("flight_recommendation", "")
-    flight_section = ""
-    if flights:
-        flight_section = (
-            f"FLIGHTS:\n{json.dumps(flights, ensure_ascii=False)}\n"
-            f"Recommendation: {flight_rec}\n\n"
+    transport_section = ""
+
+    if transport_mode == "flight" and flights:
+        # Pick outbound leg (first flight with direction=outbound, fallback to first)
+        outbound = next(
+            (f for f in flights if f.get("direction", "outbound") == "outbound"),
+            flights[0],
+        )
+        arrival_time = outbound.get("destination_time", "")
+        depart_time = outbound.get("origin_time", "")
+        transport_section = (
+            f"TRANSPORT (Flight):\n"
+            f"  Airline: {outbound.get('airline', '')} {outbound.get('flight_number', '')}\n"
+            f"  Route: {outbound.get('origin_city', '')} → {outbound.get('destination_city', '')}\n"
+            f"  Departure: {depart_time}  Arrival: {arrival_time}\n"
+            f"  Duration: {outbound.get('duration', '')}  Stops: {outbound.get('stops', 0)}\n"
+            f"  Price: {outbound.get('price', '')}\n"
+            f"FLIGHT ARRIVAL TIME: {arrival_time}\n"
+            f"DAY 1 SCHEDULE RULE:\n"
+            f"  arrival before 12:00  → full day (morning + afternoon + evening)\n"
+            f"  12:00 – 15:00         → skip morning; start from afternoon\n"
+            f"  15:00 – 18:00         → afternoon partial; evening activities only\n"
+            f"  after 18:00           → check-in + dinner only; no daytime activities\n"
+            f"Apply this rule strictly using FLIGHT ARRIVAL TIME above.\n\n"
+        )
+    elif transport_mode and transport_mode != "flight":
+        transport_section = (
+            f"TRANSPORT ({transport_mode.upper()}): {transport_summary}\n"
+            f"Adjust Day 1 morning based on estimated road travel time.\n\n"
         )
 
     party = f"{tp.get('people') or '?'} people ({tp.get('travel_with') or 'group'})"
-    planner_context = state.get("planner_context", "")
+    pctx = state.get("planner_context") or {}
+    planner_context = pctx.get("summary", "")
+    pacing = pctx.get("pacing", "moderate")
+    special_occasions = pctx.get("special_occasions", "")
 
     return (
         f"Create a complete {tp['days']}-day itinerary for {tp['destination']}.\n"
         f"Start date: {tp['start_date']}. Language: {language}. Currency: {currency}.\n"
-        f"Party: {party}.\n\n"
-        f"HOTEL: {hotel_name} (lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f})\n\n"
-        + (flight_section if flight_section else "")
+        f"Party: {party}.\n"
+        f"PACING: {pacing}\n"
+        + (f"SPECIAL OCCASION: {special_occasions}\n" if special_occasions else "")
+        + f"\nHOTEL: {hotel_name} (lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f})\n\n"
+        + (transport_section if transport_section else "")
         + f"DAY SKELETON (attraction assignments from OR-Tools):\n{skeleton_str[:2000]}\n\n"
         f"RESTAURANTS:\n{restaurants_str[:2000]}\n\n"
         f"EVENING POOL (Night attractions):\n{evening_str[:500]}\n\n"
@@ -210,9 +250,14 @@ def _build_planner_task(state: TravelState) -> str:
         "- Assign restaurants from the restaurant list to Lunch and Dinner sections.\n"
         "- Fill Evening with items from evening_pool if available.\n"
         f"- All text in {language}. All costs in {currency}.\n"
-        "- FLIGHTS: If a FLIGHTS section is present above, add a flight activity block on Day 1\n"
-        "  (arrival) and the last day (departure). Adjust Day 1 morning if flight arrives afternoon/evening.\n"
-        "  Compress last-day activities if departure is before noon.\n"
+        "- TRANSPORT: If a TRANSPORT section is present above:\n"
+        "  * Write a transport activity block at the very START of Day 1 with airline/mode, times, route.\n"
+        "  * For flights: apply the DAY 1 SCHEDULE RULE from FLIGHT ARRIVAL TIME exactly.\n"
+        "    Do NOT schedule morning activities if arrival is after 12:00.\n"
+        "    Do NOT schedule afternoon activities if arrival is after 15:00.\n"
+        "    Only dinner + check-in if arrival is after 18:00.\n"
+        "  * For ground transport: estimate arrival time from departure + travel duration;\n"
+        "    apply the same schedule logic.\n"
         "- COORDINATES: For every activity, copy lat/lng exactly from its source:\n"
         "    Morning/Afternoon activities: copy coordinates[0] → lat, coordinates[1] → lng from the skeleton slot.\n"
         "    Lunch/Dinner activities: copy lat/lng from the RESTAURANTS data.\n"

@@ -17,6 +17,7 @@ class TaskPacket(BaseModel):
     special_requests: Optional[str] = None
     language: str = "vi"
     origin_city: Optional[str] = None  # set only when traveler needs a flight
+    transport: Optional[str] = None    # preferred transport mode: flight | car | bus | train | taxi | motorbike
 
 
 class HitlCard(BaseModel):
@@ -37,6 +38,7 @@ class HitlCard(BaseModel):
     time_restriction: Optional[str] = None  # Day | Night | Anytime
     lat: Optional[float] = None
     lng: Optional[float] = None
+    is_must_have: bool = False  # True when researcher flagged as user-explicitly-requested
 
 
 class RestaurantCard(BaseModel):
@@ -72,7 +74,7 @@ class FlightCard(BaseModel):
 
 
 class DiscoveryResult(BaseModel):
-    """Round 1 output — options for HITL cards + structured restaurant/flight data."""
+    """Round 1 output — options for HITL cards + structured restaurant/transport data."""
     destination: str
     hotels: list[HitlCard] = []
     activities: list[HitlCard] = []
@@ -80,6 +82,8 @@ class DiscoveryResult(BaseModel):
     restaurants: list[RestaurantCard] = []
     flights: list[FlightCard] = []
     flight_recommendation: str = ""
+    transport_mode: str = ""    # flight | car | bus | train | taxi | motorbike
+    transport_summary: str = "" # human-readable ground transport summary (non-flight modes)
 
 
 class PreferenceEntry(BaseModel):

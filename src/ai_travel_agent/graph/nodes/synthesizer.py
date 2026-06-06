@@ -31,15 +31,21 @@ ACTIVITY RESEARCH:
 ATTRACTION RESEARCH:
 {attraction_result}
 
-FLIGHT RESEARCH:
-{flight_result}
+TRANSPORT RESEARCH:
+{transport_result}
 
 Rules:
-- flights = array extracted from flight research. If no flights or not needed → [].
-- flight_recommendation = recommendation string from flight research. If absent → "".
+- transport_mode = transport_mode field from transport research (e.g. "flight", "car", "bus"). If absent → "".
+- transport_summary = for ground modes: human-readable summary like "Car via QL1A — 30 km, 45 min".
+  For flight mode or if absent → "".
+- flights = array from transport research "flights" key. If transport_mode != "flight" or absent → [].
+- flight_recommendation = recommendation string from transport research. If absent → "".
+- activities: copy EVERY item from ACTIVITY RESEARCH. Include all — never filter by is_must_have.
+  Deduplicate by name within activities only.
+- attractions: copy EVERY item from ATTRACTION RESEARCH. Include all — never filter by is_must_have.
+  Deduplicate by name within attractions only. Do NOT cross-deduplicate between activities and attractions.
 - restaurants = [] (restaurant research happens after HITL).
-- Preserve all url, photo_url, google_maps_url, lat, lng fields exactly as found in inputs.
-- Deduplicate by name within each category.
+- Preserve url, photo_url, google_maps_url, lat, lng, is_must_have fields exactly as found.
 """
 
 
@@ -52,7 +58,7 @@ async def synthesizer_node(state: TravelState) -> dict:
         hotel_result=state.get("hotel_result", ""),
         activity_result=state.get("activity_result", ""),
         attraction_result=state.get("attraction_result", ""),
-        flight_result=state.get("flight_result", "No flight research requested."),
+        transport_result=state.get("transport_result", "No transport research requested."),
     )
     for attempt in range(3):
         try:

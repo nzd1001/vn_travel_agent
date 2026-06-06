@@ -28,7 +28,7 @@ load_dotenv()
 # ── Parse args ────────────────────────────────────────────────────────────────
 
 parser = argparse.ArgumentParser(description="End-to-end LangGraph travel graph test")
-parser.add_argument("--destination", default="Hội An", help="Trip destination")
+parser.add_argument("--destination", default="Nha Trang", help="Trip destination")
 parser.add_argument("--days", type=int, default=2, help="Number of days")
 parser.add_argument("--start-date", default="2026-09-01", dest="start_date")
 parser.add_argument("--budget", default="medium - 2 trieu VND/ngay")
@@ -76,23 +76,24 @@ async def main():
             "budget": args.budget,
             "people": 2,
             "travel_with": "couple",
-            "interests": "history, street food, culture",
-            "accommodation": "boutique hotel",
-            "special_requests": "",
+            "interests": "history, beach, local culture",
+            "accommodation": "boutique hotel near beach",
+            "special_requests": "must visit Vinpearl Land, I am vegetarian",
             "language": args.language,
             "origin_city": args.origin,
+            "transport": "flight" if args.origin else None,
         },
         "user_id": None,
         "trip_id": TRIP_ID,
-        "hotel_context": "",
-        "activity_context": "",
-        "restaurant_context": "",
-        "flight_context": "",
-        "planner_context": "",
-        "hotel_result": "",
-        "activity_result": "",
-        "attraction_result": "",
-        "flight_result": "",
+        "hotel_context":      {},
+        "activity_context":   {},
+        "restaurant_context": {},
+        "transport_context":  {},
+        "planner_context":    {},
+        "hotel_result":       "",
+        "activity_result":    "",
+        "attraction_result":  "",
+        "transport_result":   "",
     }
 
     # ── PHASE 1: Discovery ────────────────────────────────────────────────────
@@ -105,8 +106,9 @@ async def main():
         evt  = event.get("event", "")
         name = event.get("name", "")
         if evt == "on_chain_start" and name in {
+            "context_extractor",
             "hotel_researcher", "activity_researcher", "attraction_researcher",
-            "flight_researcher", "synthesizer", "hitl_checkpoint",
+            "transport_researcher", "synthesizer", "hitl_checkpoint",
         }:
             print(f"  [start] {name}")
         elif evt == "on_tool_start":
@@ -114,8 +116,9 @@ async def main():
             short = str(tool_input)[:80].replace("\n", " ")
             print(f"           tool -> {name}  {short}")
         elif evt == "on_chain_end" and name in {
+            "context_extractor",
             "hotel_researcher", "activity_researcher", "attraction_researcher",
-            "flight_researcher", "synthesizer",
+            "transport_researcher", "synthesizer",
         }:
             print(f"  [done]  {name}")
 
