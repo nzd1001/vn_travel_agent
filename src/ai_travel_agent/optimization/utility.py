@@ -1,7 +1,8 @@
-"""Deterministic, intent-conditioned utility scoring for POIs and restaurants.
+"""Deterministic utility scoring for POIs and restaurants.
 
 No embeddings, no API calls — pure functions over card metadata so the OP-TW
-objective is reproducible and unit-testable.
+objective is reproducible and unit-testable. Personalization rides on the
+traveler's `interests` (the preference-match term), not on a trip-theme label.
 """
 from __future__ import annotations
 
@@ -16,34 +17,18 @@ class UtilityWeights:
     must_have: float
 
 
-INTENT_WEIGHTS: dict[str, UtilityWeights] = {
-    "food":    UtilityWeights(rating=6.0, pref=30.0, must_have=60.0),
-    "nature":  UtilityWeights(rating=8.0, pref=24.0, must_have=60.0),
-    "culture": UtilityWeights(rating=8.0, pref=24.0, must_have=60.0),
-    "beach":   UtilityWeights(rating=8.0, pref=24.0, must_have=60.0),
-    "mixed":   UtilityWeights(rating=8.0, pref=20.0, must_have=60.0),
-}
+# Fixed utility weighting. `pref` (interest match) carries personalization;
+# `must_have` dominates so HITL must-haves always outrank discovery extras.
+WEIGHTS = UtilityWeights(rating=8.0, pref=22.0, must_have=60.0)
 
 # HITL reaction → additive boost (rejected handled upstream by exclusion).
 _HITL_BOOST = {"interested": 15.0, None: 0.0}
-
-_MEAL_POLICY = {
-    "food":    {"min_lunch": 1, "min_dinner": 1, "extra_food_stops": 2},
-    "nature":  {"min_lunch": 1, "min_dinner": 1, "extra_food_stops": 0},
-    "culture": {"min_lunch": 1, "min_dinner": 1, "extra_food_stops": 0},
-    "beach":   {"min_lunch": 1, "min_dinner": 1, "extra_food_stops": 0},
-    "mixed":   {"min_lunch": 1, "min_dinner": 1, "extra_food_stops": 0},
-}
 
 
 def _norm(text: str) -> str:
     nfd = unicodedata.normalize("NFD", str(text))
     stripped = "".join(c for c in nfd if unicodedata.category(c) != "Mn")
     return stripped.replace("đ", "d").replace("Đ", "D").casefold().strip()
-
-
-def _weights(intent: str) -> UtilityWeights:
-    return INTENT_WEIGHTS.get(intent, INTENT_WEIGHTS["mixed"])
 
 
 def tag_overlap(tags: list[str], interests: list[str]) -> float:
@@ -58,30 +43,26 @@ def tag_overlap(tags: list[str], interests: list[str]) -> float:
     return hits / len(tset)
 
 
-def poi_utility(card: dict, interests: list[str], intent: str,
-                hitl_preference: str | None) -> float:
-    w = _weights(intent)
+def poi_utility(card: dict, interests: list[str], hitl_preference: str | None) -> float:
     rating = card.get("rating")
     rating_norm = (float(rating) / 5.0) if rating else 0.5  # unknown → neutral
     pref = tag_overlap(card.get("tags") or [], interests or [])
-    score = w.rating * rating_norm + w.pref * pref
+    score = WEIGHTS.rating * rating_norm + WEIGHTS.pref * pref
     if hitl_preference == "must_have" or card.get("is_must_have"):
-        score += w.must_have
+        score += WEIGHTS.must_have
     else:
         score += _HITL_BOOST.get(hitl_preference, 0.0)
     return max(0.0, score)
 
 
-def restaurant_utility(card: dict, must_try_dishes: list[str], intent: str) -> float:
+def restaurant_utility(card: dict, must_try_dishes: list[str]) -> float:
     rating = card.get("rating")
     rating_norm = (float(rating) / 5.0) if rating else 0.5
     text_tags = [t for t in ((card.get("tags") or []) + [card.get("cuisine", "")]) if t]
     match = tag_overlap(text_tags, must_try_dishes or [])
-    base = 8.0 * rating_norm + 20.0 * match
-    if intent == "food":
-        base *= 1.5
-    return max(0.0, base)
+    return max(0.0, 8.0 * rating_norm + 20.0 * match)
 
 
-def meal_policy(intent: str) -> dict:
-    return dict(_MEAL_POLICY.get(intent, _MEAL_POLICY["mixed"]))
+def meal_policy() -> dict:
+    """Fixed meal policy: one lunch + one dinner per day."""
+    return {"min_lunch": 1, "min_dinner": 1}
