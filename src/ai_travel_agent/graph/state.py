@@ -15,6 +15,7 @@ class TravelState(TypedDict):
     transport_context: dict  # TransportContext: preferred_mode, cabin_class
     planner_context: dict    # PlannerContext: pacing, special_occasions, summary
     budget_tier: str         # "economy" | "mid-range" | "upscale" | "luxury" — soft spending-level signal
+    intent: str              # food | nature | culture | beach | mixed — drives utility weights + meal policy
     memory_profile: str      # Mem0-recalled learned preferences from past trips (empty if none)
 
     # ── Parallel researcher outputs (each node writes a unique key) ────────────
@@ -38,6 +39,8 @@ class TravelState(TypedDict):
     hotel_lng: float
     route_backbone: dict
     evening_pool: list
+    meal_candidates: dict   # {"lunch": [card...], "dinner": [card...]} searched before OP-TW
+    optw_diagnostics: dict  # {selected, dropped, total_utility, meals_selected}
     restaurant_result: str
     itinerary_json: dict
     itinerary_md: str
