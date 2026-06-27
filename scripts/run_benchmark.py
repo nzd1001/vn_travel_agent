@@ -15,12 +15,16 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from ai_travel_agent.api.eval_runner import run_automated_eval, run_automated_discovery_eval, JUDGE_MODEL
 from ai_travel_agent.api.eval_grounding import compute_grounding_metrics
+from ai_travel_agent.api.eval_optimization import compute_optimization_metrics, preference_adherence
 from ai_travel_agent.graph.graphs import build_travel_graph
 from ai_travel_agent.graph.nodes import synthesizer as synth_mod
 from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
 from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
 from ai_travel_agent.api.orchestrator_models import TaskPacket, PreferencePacket, DiscoveryResult
 from ai_travel_agent.api.itinerary_schema import ItineraryJSON
+
+LAST_PACKET: dict = {}
+
 
 def mock_interrupt(value):
     print("Mocking langgraph interrupt for automated benchmark.")
@@ -37,6 +41,8 @@ def mock_interrupt(value):
     # Single merged "things to do" category — attractions arrive empty.
     for a in value.get("activities", [])[:4]:
         packet["activities"].append({"id": a["id"], "name": a["name"], "preference": "interested", "notes": ""})
+    LAST_PACKET.clear()
+    LAST_PACKET.update(packet)
     return packet
 
 # synthesizer.py does `from langgraph.types import interrupt`, binding its own
@@ -131,10 +137,10 @@ async def run_baseline_a(test_case, callbacks=None):
             config=config,
         )
         latency = time.time() - start_time
-        return result.model_dump(), {}, latency
+        return result.model_dump(), {}, {}, latency
     except Exception as e:
         print(f"Baseline A failed: {e}")
-        return {}, {}, time.time() - start_time
+        return {}, {}, {}, time.time() - start_time
 
 
 async def run_baseline_b(test_case, callbacks=None):
@@ -172,10 +178,10 @@ async def run_baseline_b(test_case, callbacks=None):
             config=config,
         )
         latency = time.time() - start_time
-        return result.model_dump(), {}, latency
+        return result.model_dump(), {}, {}, latency
     except Exception as e:
         print(f"Baseline B failed: {e}")
-        return {}, {}, time.time() - start_time
+        return {}, {}, {}, time.time() - start_time
 
 
 async def run_proposed_system(test_case, callbacks=None):
@@ -211,6 +217,7 @@ async def run_proposed_system(test_case, callbacks=None):
 
     final_itinerary = {}
     discovery_captured = {}
+    optw_diag = {}
     start_time = time.time()
 
     try:
@@ -219,13 +226,15 @@ async def run_proposed_system(test_case, callbacks=None):
         async for output in graph.astream(state, config=config, stream_mode="values"):
             if "discovery_result" in output:
                 discovery_captured = output["discovery_result"]
+            if "optw_diagnostics" in output:
+                optw_diag = output["optw_diagnostics"]
             final_itinerary = output.get("itinerary_json", {})
     except Exception as e:
         print(f"Proposed System execution failed for {test_case['id']}: {e}")
 
     latency = time.time() - start_time
 
-    return final_itinerary, discovery_captured, latency
+    return final_itinerary, discovery_captured, optw_diag, latency
 
 
 CONDITIONS = [
@@ -241,6 +250,7 @@ FIELDNAMES = [
     "coverage", "density", "completeness", "avg_travel_min", "avg_travel_km",
     "grounding_rate", "coord_err_km", "travel_realism_pct", "n_places_checked",
     "total_tokens", "est_cost_usd", "tool_calls",
+    "total_utility", "tw_violation_rate", "pref_adherence", "n_meals",
     "authenticity", "diversity", "interest_fit", "overall_judge", "rationale", "judge_model",
 ]
 
@@ -259,7 +269,8 @@ def _zeroed_metric_columns() -> dict:
 
 
 def _row(tc, condition, run_idx, status, latency, disc=None, structural=None,
-         judge=None, disc_judge=None, grounding=None, efficiency=None, judge_model=""):
+         judge=None, disc_judge=None, grounding=None, efficiency=None, judge_model="",
+         optw=None):
     row = {
         "id": tc["id"], "destination": tc["destination"], "condition": condition,
         "run": run_idx, "status": status, "days": tc["days"],
@@ -314,6 +325,13 @@ def _row(tc, condition, run_idx, status, latency, disc=None, structural=None,
             "rationale": judge.get("rationale", ""),
             "judge_model": judge_model,
         })
+    if optw is not None:
+        row.update({
+            "total_utility": optw.get("total_utility", 0),
+            "tw_violation_rate": optw.get("tw_violation_rate", 0),
+            "pref_adherence": optw.get("pref_adherence", 0),
+            "n_meals": optw.get("n_meals", 0),
+        })
     return row
 
 
@@ -357,7 +375,7 @@ async def main():
 
                 for cond_name, runner in conditions:
                     cb = BenchmarkCallback()
-                    out, disc, lat = await runner(tc, callbacks=[cb])
+                    out, disc, optw_diag, lat = await runner(tc, callbacks=[cb])
 
                     if not out:
                         writer.writerow(_row(tc, cond_name, run_idx, "error", lat, efficiency=cb))
@@ -378,6 +396,10 @@ async def main():
                         eval_disc = run_automated_discovery_eval(disc, tc["destination"], tc["budget"], tc["interests"])
                         kwargs["disc"] = eval_disc["structural"]
                         kwargs["disc_judge"] = eval_disc["judge"]
+                    if cond_name == "Proposed System":
+                        optw_metrics = compute_optimization_metrics(out, optw_diag)
+                        optw_metrics["pref_adherence"] = preference_adherence(out, LAST_PACKET)
+                        kwargs["optw"] = optw_metrics
 
                     writer.writerow(_row(tc, cond_name, run_idx, "ok", lat, **kwargs))
                     csv_file.flush()
