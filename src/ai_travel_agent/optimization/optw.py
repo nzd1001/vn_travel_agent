@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 BASELINE_HOUR = 9       # 09:00 AM = offset minute 0
 DAY_HORIZON_MINS = 480  # 09:00 + 480 min = 17:00 standard end
+UTILITY_PENALTY_SCALE = 1000  # drop-penalty = int(utility * scale); mandatory = no disjunction
 
 
 def _haversine_mins(lat1: float, lng1: float, lat2: float, lng2: float, speed_kmh: float = 30) -> int:
@@ -95,6 +96,8 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
             "lng": attr["lng"],
             "duration": int(attr.get("duration_mins", 120)),
             "window": (max(0, int(tw[0])), min(DAY_HORIZON_MINS, int(tw[1]))),
+            "utility": float(attr.get("utility", 1.0)),
+            "mandatory": bool(attr.get("mandatory", False)),
             "photo_url": attr.get("photo_url"),
             "google_maps_url": attr.get("google_maps_url"),
             "description": attr.get("description", ""),
@@ -144,10 +147,13 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     if final_cutoff < DAY_HORIZON_MINS:
         time_dim.CumulVar(routing.End(num_days - 1)).SetRange(0, final_cutoff)
 
-    # Allow attractions to be dropped if infeasible (high penalty keeps most in)
-    PENALTY = 1_000_000
+    # Optional nodes: drop-penalty ∝ utility (orienteering prize-collecting).
+    # Mandatory nodes get NO disjunction → solver must visit them.
     for node_idx in range(1, num_nodes):
-        routing.AddDisjunction([manager.NodeToIndex(node_idx)], PENALTY)
+        if nodes[node_idx].get("mandatory"):
+            continue
+        penalty = max(1, int(nodes[node_idx]["utility"] * UTILITY_PENALTY_SCALE))
+        routing.AddDisjunction([manager.NodeToIndex(node_idx)], penalty)
 
     params = pywrapcp.DefaultRoutingSearchParameters()
     params.first_solution_strategy = (
@@ -218,4 +224,21 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     if dropped:
         log.warning("VRP: %d attractions not scheduled (dropped): %s", len(dropped), dropped)
 
-    return {"status": "SUCCESS", "backbone": backbone}
+    selected_names: list[str] = []
+    for day_stops in backbone.values():
+        for s in day_stops:
+            if s.get("type") in ("depot", "hotel_return"):
+                continue
+            selected_names.append(s["name"])
+    util_by_name = {n["name"]: n.get("utility", 0.0) for n in nodes[1:]}
+    total_utility = sum(util_by_name.get(n, 0.0) for n in selected_names)
+
+    return {
+        "status": "SUCCESS",
+        "backbone": backbone,
+        "diagnostics": {
+            "selected": selected_names,
+            "dropped": dropped,
+            "total_utility": round(total_utility, 2),
+        },
+    }
