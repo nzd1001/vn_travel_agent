@@ -168,8 +168,12 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     transit_cb = routing.RegisterTransitCallback(_transit)
     routing.SetArcCostEvaluatorOfAllVehicles(transit_cb)
 
-    # Time dimension: allow 60-min wait, DAY_HORIZON_MINS max, don't fix start=0
-    routing.AddDimension(transit_cb, 60, DAY_HORIZON_MINS, False, "Time")
+    # Time dimension: don't fix start=0. slack_max = DAY_HORIZON_MINS (not 60) — each
+    # day's vehicle End is anchored near the end of the daily horizon (see below), and a
+    # short route (e.g. one attraction + two meals) legitimately needs to "wait" for
+    # hours between lunch and dinner; a tight 60-min slack cap made that wait infeasible
+    # without dropping a meal node, which is the real cause of multi-day meal starvation.
+    routing.AddDimension(transit_cb, DAY_HORIZON_MINS, DAY_HORIZON_MINS, False, "Time")
     time_dim = routing.GetDimensionOrDie("Time")
 
     # Attraction time windows (node 0 = hotel has no window constraint)
@@ -178,13 +182,27 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
         tw = nodes[node_idx]["window"]
         time_dim.CumulVar(idx).SetRange(tw[0], tw[1])
 
+    # Anchor every vehicle's End to the END of the daily horizon. All vehicles share
+    # one Time dimension; without per-vehicle anchoring the solver — which only
+    # minimizes routing cost — is free to slide an interior day's End cumul anywhere
+    # in [0, 720] to save transit time, truncating that day well before evening
+    # windows like dinner are reachable (the route is "done" by early afternoon),
+    # and that compresses the NEXT vehicle's Start into what should be a fresh day's
+    # morning/lunch window, causing cross-day meal starvation. Only anchor when
+    # dinner is actually requested for this day (the case that needs the daily
+    # horizon to extend into the evening); otherwise leave the default range.
+    if meal_pol.get("min_dinner", 1) > 0 and meal_specs.get("dinner"):
+        for day_id in range(num_days):
+            time_dim.CumulVar(routing.End(day_id)).SetRange(DINNER_WINDOW[1], DAY_HORIZON_MINS)
+
     # Day 1: delayed start due to arrival
     if day1_start > 0:
         time_dim.CumulVar(routing.Start(0)).SetRange(day1_start, DAY_HORIZON_MINS)
 
     # Final day: hard return cutoff
     if final_cutoff < DAY_HORIZON_MINS:
-        time_dim.CumulVar(routing.End(num_days - 1)).SetRange(0, final_cutoff)
+        lower = DINNER_WINDOW[1] if (meal_pol.get("min_dinner", 1) > 0 and meal_specs.get("dinner")) else 0
+        time_dim.CumulVar(routing.End(num_days - 1)).SetRange(min(lower, final_cutoff), final_cutoff)
 
     # SOFT meals: high-but-FINITE penalty + max_cardinality=1 → at most one meal per slot,
     # picked whenever one fits the window, but SKIPPED (penalty paid) instead of infeasible

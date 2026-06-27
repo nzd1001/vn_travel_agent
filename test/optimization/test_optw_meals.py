@@ -58,3 +58,16 @@ def test_late_day1_arrival_skips_lunch_gracefully():
     types = [s.get("type") for s in _stops(result)]
     assert types.count("lunch") == 0   # no lunch fits → skipped, not infeasible
     assert types.count("dinner") == 1  # dinner window still reachable
+
+
+def test_multiday_meals_pinned_to_correct_day_no_cross_leakage():
+    st = _state()
+    st["total_days"] = 2
+    st["final_day_departure"] = {"hour": 21, "minute": 0, "friction_buffer_mins": 0}
+    result = solve_travel_itinerary(st)
+    assert result["status"] == "SUCCESS"
+    day1 = [s.get("type") for s in result["backbone"]["Day_1"]]
+    day2 = [s.get("type") for s in result["backbone"]["Day_2"]]
+    # Each day gets its own lunch + dinner — no cross-day leakage / starvation
+    assert day1.count("lunch") == 1 and day1.count("dinner") == 1
+    assert day2.count("lunch") == 1 and day2.count("dinner") == 1
