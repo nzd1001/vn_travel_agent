@@ -6,7 +6,7 @@ from ai_travel_agent.graph.nodes.planners import (
     finalize_node,
     geocode_hotel_node,
     planner_node,
-    restaurant_node,
+    restaurant_candidates_node,
     route_optimizer_node,
     travel_times_node,
 )
@@ -76,8 +76,8 @@ def build_travel_graph() -> StateGraph:
     g.add_node("hitl_checkpoint",       hitl_checkpoint_node)
     g.add_node("hitl_modification_router", hitl_modification_router_node)
     g.add_node("geocode_hotel",         geocode_hotel_node)
+    g.add_node("restaurant_candidates", restaurant_candidates_node)
     g.add_node("route_optimizer",       route_optimizer_node)
-    g.add_node("restaurant",            restaurant_node)
     g.add_node("travel_times",          travel_times_node)
     g.add_node("planner",               planner_node)
     g.add_node("finalize",              finalize_node)
@@ -98,10 +98,10 @@ def build_travel_graph() -> StateGraph:
         "hitl_modification_router", _route_modification_researchers,
         ["hotel_researcher", "activity_researcher", "hitl_checkpoint"],
     )
-    g.add_edge("geocode_hotel",     "route_optimizer")
-    g.add_edge("route_optimizer",   "restaurant")
-    g.add_edge("restaurant",      "travel_times")
-    g.add_edge("travel_times",    "planner")
+    g.add_edge("geocode_hotel",         "restaurant_candidates")
+    g.add_edge("restaurant_candidates", "route_optimizer")
+    g.add_edge("route_optimizer",       "travel_times")
+    g.add_edge("travel_times",          "planner")
     g.add_edge("planner",         "finalize")
     g.add_edge("finalize",        END)
 

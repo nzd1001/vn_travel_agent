@@ -143,48 +143,6 @@ async def test_route_optimizer_node_returns_backbone():
     assert "total_utility" in diag and "selected" in diag
 
 
-# Append to test/graph/test_planners.py
-
-@pytest.mark.asyncio
-async def test_restaurant_node_returns_enriched_backbone():
-    from unittest.mock import AsyncMock, MagicMock, patch
-    from langchain_core.messages import AIMessage
-    from ai_travel_agent.graph.nodes.planners import restaurant_node
-
-    mock_response = AIMessage(content="No restaurants found in mock.")
-    mock_response.tool_calls = []
-    mock_llm = MagicMock()
-    mock_llm.ainvoke = AsyncMock(return_value=mock_response)
-    mock_llm.bind_tools = MagicMock(return_value=mock_llm)
-    mock_llm.with_structured_output = MagicMock(return_value=mock_llm)
-
-    backbone = {
-        "Day_1": [
-            {"name": "Anantara", "arrival_clock": "09:00", "duration_mins": 0,
-             "lat": 15.8801, "lng": 108.3380, "type": "depot"},
-            {"name": "Hoi An Old Town", "arrival_clock": "09:20", "duration_mins": 120,
-             "lat": 15.8793, "lng": 108.3358},
-            {"name": "Anantara", "arrival_clock": "11:50", "duration_mins": 0,
-             "lat": 15.8801, "lng": 108.3380, "type": "hotel_return"},
-        ]
-    }
-
-    state = {
-        **BASE_PLANNING_STATE,
-        "hotel_name": "Anantara",
-        "hotel_lat": 15.8801,
-        "hotel_lng": 108.3380,
-        "route_backbone": backbone,
-        "evening_pool": [],
-    }
-
-    with patch("ai_travel_agent.graph.nodes.planners.ChatOpenAI", return_value=mock_llm):
-        result = await restaurant_node(state)
-
-    assert "route_backbone" in result
-    assert "Day_1" in result["route_backbone"]
-
-
 @pytest.mark.asyncio
 async def test_planner_node_returns_itinerary_json():
     from unittest.mock import AsyncMock, MagicMock, patch

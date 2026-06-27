@@ -2,14 +2,13 @@
 import json
 import logging
 import math
-from collections import defaultdict
 from typing import Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel
 
-from ai_travel_agent.api.orchestrator_models import HitlCard, PreferencePacket
+from ai_travel_agent.api.orchestrator_models import PreferencePacket
 from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, budget_tier_line, run_react_loop
 from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
 from ai_travel_agent.graph.state import TravelState
@@ -88,38 +87,6 @@ async def geocode_hotel_node(state: TravelState) -> dict:
 
 
 # ── VRP route optimizer ────────────────────────────────────────────────────────
-
-def _filter_accepted_cards(state: TravelState) -> list[dict]:
-    """Return cards accepted (must_have or interested) by the user in HITL."""
-    pref = PreferencePacket(**state["preference_packet"])
-    accepted_ids = {
-        e.id for e in (pref.activities + pref.attractions)
-        if e.preference in ("must_have", "interested")
-    }
-    disc = state["discovery_result"]
-    all_cards = [
-        HitlCard(**c) if isinstance(c, dict) else c
-        for c in (disc.get("activities", []) + disc.get("attractions", []))
-    ]
-    return [
-        {
-            "id": c.id,
-            "name": c.name,
-            "lat": c.lat,
-            "lng": c.lng,
-            "time_restriction": c.time_restriction or "Day",
-            "duration_mins": int((c.duration_hours or 2.0) * 60),
-            "photo_url": c.photo_url,
-            "google_maps_url": c.google_maps_url,
-            "description": c.description,
-            "rating": c.rating,
-            "area": c.area,
-            "url": c.url,
-        }
-        for c in all_cards
-        if c.id in accepted_ids and c.lat is not None and c.lng is not None
-    ]
-
 
 def _hitl_pref_by_id(state: TravelState) -> dict[str, str]:
     """Map discovery card id → HITL reaction ('must_have' | 'interested' | 'rejected')."""
@@ -257,23 +224,6 @@ async def route_optimizer_node(state: TravelState) -> dict:
 
 # ── Restaurant node ────────────────────────────────────────────────────────────
 
-class _MealStop(BaseModel):
-    day: int = 1
-    meal_type: str = "lunch"        # "lunch" | "dinner"
-    insert_after_stop: str = ""     # exact stop name from backbone to insert after
-    name: str
-    lat: Optional[float] = None
-    lng: Optional[float] = None
-    photo_url: Optional[str] = None
-    google_maps_url: Optional[str] = None
-    duration_mins: int = 60
-    cuisine: str = ""
-
-
-class _RestaurantPlan(BaseModel):
-    meals: list[_MealStop] = []
-
-
 def _fmt_list(items: list) -> str:
     return ", ".join(items) if items else "none"
 
@@ -393,221 +343,6 @@ def _travel_mins(lat1: float, lng1: float, lat2: float, lng2: float, speed_kmh: 
     return max(5, int(km / (speed_kmh / 60)))
 
 
-def _build_restaurant_task(state: TravelState) -> str:
-    tp = state["task_packet"]
-    currency = "VND" if tp.get("language", "vi") == "vi" else "USD"
-    backbone = state.get("route_backbone", {})
-    # Strip media fields to keep backbone compact for LLM context
-    compact_backbone = {
-        day: [
-            {k: v for k, v in stop.items() if k not in ("photo_url", "google_maps_url", "url", "description")}
-            for stop in stops
-        ]
-        for day, stops in backbone.items()
-    }
-    backbone_str = json.dumps(compact_backbone, ensure_ascii=False, indent=2)
-    ctx = state.get("restaurant_context") or {}
-    hotel_lat = state["hotel_lat"]
-    hotel_lng = state["hotel_lng"]
-    party = f"{tp.get('people') or '?'} people ({tp.get('travel_with') or 'group'})"
-
-    return (
-        f"Plan meals for a {tp['days']}-day trip to {tp['destination']}.\n"
-        f"Party: {party}. Start date: {tp['start_date']}. Currency: {currency}.\n"
-        f"Hotel: lat={hotel_lat:.4f}, lng={hotel_lng:.4f}\n"
-        + budget_tier_line(state)
-        + "\n"
-        f"DIETARY RESTRICTIONS: {_fmt_list(ctx.get('dietary_restrictions') or [])}\n"
-        f"MUST TRY DISHES: {_fmt_list(ctx.get('must_try_dishes') or [])}\n"
-        "  (work each of these into ONE meal slot somewhere in the trip — not every slot. "
-        "Every other lunch/dinner across the trip must be a DIFFERENT restaurant with varied "
-        "cuisine — never reuse the same restaurant for multiple slots.)\n\n"
-        f"DAY BACKBONE (time-ordered stops with arrival times):\n{backbone_str}\n\n"
-        "TASK: For each day, find and plan meal stops.\n\n"
-        "LUNCH INSTRUCTIONS:\n"
-        "1. Check the depot stop's arrival_clock for that day (type='depot'). "
-        "If the depot arrival is after 13:30, SKIP lunch for that day — it is too late for lunch.\n"
-        "2. Otherwise find the 'hunger window': the stop whose departure time "
-        "(arrival_clock + duration_mins) falls nearest to 11:00–13:30.\n"
-        "   - The stop must NOT be type='depot' or type='hotel_return'.\n"
-        "   - If no eligible stop departs before 13:30, SKIP lunch for that day.\n"
-        "3. Use Google Maps Search to find a top-rated restaurant near that stop's coordinates.\n"
-        "4. Pick the best match given dietary restrictions and local specialties.\n"
-        "5. Set insert_after_stop = exact name of that stop from the backbone.\n\n"
-        "DINNER INSTRUCTIONS:\n"
-        "1. Search Google Maps for dinner restaurants near the hotel "
-        f"(lat={hotel_lat:.4f}, lng={hotel_lng:.4f}).\n"
-        "2. Prefer local cuisine, must-try dishes, and famous local dinner spots.\n"
-        "3. Set insert_after_stop = name of the LAST non-hotel, non-meal stop in the day "
-        "(the last activity/attraction before hotel_return).\n"
-        "   - NEVER set insert_after_stop to a hotel/depot name.\n\n"
-        "Copy lat, lng, google_maps_url, photo_url VERBATIM from tool output.\n"
-        "Lunch duration_mins: 60. Dinner duration_mins: 75."
-        + _memory_block(state)
-    )
-
-
-def _inject_meals_into_backbone(
-    backbone: dict,
-    meals: list[dict],
-    hotel_lat: float,
-    hotel_lng: float,
-) -> dict:
-    """Insert meal stops into per-day backbone lists with ripple time adjustment."""
-    meals_by_day: dict[int, list] = defaultdict(list)
-    for meal in meals:
-        meals_by_day[meal.get("day", 1)].append(meal)
-
-    for day_num, day_meals in meals_by_day.items():
-        day_key = f"Day_{day_num}"
-        if day_key not in backbone:
-            continue
-
-        # Lunch first, then dinner
-        for meal in sorted(day_meals, key=lambda m: 0 if m.get("meal_type") == "lunch" else 1):
-            stops = list(backbone[day_key])
-            insert_name = (meal.get("insert_after_stop") or "").strip().lower()
-
-            meal_type = meal.get("meal_type", "lunch")
-
-            # Find insertion index by name match — depot and hotel_return are never valid targets
-            insert_idx: int | None = None
-            for i, stop in enumerate(stops):
-                if stop.get("type") in ("depot", "hotel_return"):
-                    continue
-                stop_name = stop.get("name", "").strip().lower()
-                if insert_name and (
-                    stop_name == insert_name
-                    or insert_name in stop_name
-                    or stop_name in insert_name
-                ):
-                    insert_idx = i
-                    break
-
-            if insert_idx is None:
-                # Fallback: lunch → after first non-meal activity; dinner → before hotel_return
-                if meal_type == "lunch":
-                    insert_idx = next(
-                        (i for i, s in enumerate(stops)
-                         if s.get("type") not in ("depot", "hotel_return", "lunch", "dinner")),
-                        None,
-                    )
-                else:
-                    hotel_return_idx = next(
-                        (i for i, s in enumerate(stops) if s.get("type") == "hotel_return"),
-                        len(stops) - 1,
-                    )
-                    insert_idx = hotel_return_idx - 1
-
-            # Dinner must always go after all activities — if matched stop is too early
-            # (before any real activity), force it before hotel_return instead
-            if meal_type == "dinner" and insert_idx is not None:
-                last_activity_idx = max(
-                    (i for i, s in enumerate(stops)
-                     if s.get("type") not in ("depot", "hotel_return", "lunch", "dinner")),
-                    default=insert_idx,
-                )
-                if insert_idx < last_activity_idx:
-                    hotel_return_idx = next(
-                        (i for i, s in enumerate(stops) if s.get("type") == "hotel_return"),
-                        len(stops) - 1,
-                    )
-                    insert_idx = hotel_return_idx - 1
-
-            if insert_idx is None:
-                log.warning("restaurant injection: no insertion point for %s day %d",
-                            meal.get("meal_type"), day_num)
-                continue
-
-            prev = stops[insert_idx]
-            prev_arr = _clock_to_min(prev["arrival_clock"])
-            prev_dur = prev.get("duration_mins", 0)
-            prev_lat = prev.get("lat") or hotel_lat
-            prev_lng = prev.get("lng") or hotel_lng
-
-            meal_lat = meal.get("lat") or hotel_lat
-            meal_lng = meal.get("lng") or hotel_lng
-            transit = _travel_mins(prev_lat, prev_lng, meal_lat, meal_lng)
-            meal_arrival = prev_arr + prev_dur + transit
-
-            meal_stop = {
-                "name": meal["name"],
-                "arrival_clock": _min_to_clock(meal_arrival),
-                "duration_mins": meal.get("duration_mins", 60),
-                "lat": meal_lat,
-                "lng": meal_lng,
-                "type": meal.get("meal_type", "meal"),
-                "photo_url": meal.get("photo_url"),
-                "google_maps_url": meal.get("google_maps_url"),
-                "cuisine": meal.get("cuisine", ""),
-            }
-
-            new_stops = stops[: insert_idx + 1] + [meal_stop] + stops[insert_idx + 1 :]
-
-            # Ripple: recalculate arrival times from meal stop onward
-            for i in range(insert_idx + 2, len(new_stops)):
-                p = new_stops[i - 1]
-                p_arr = _clock_to_min(p["arrival_clock"])
-                p_dur = p.get("duration_mins", 0)
-                p_lat = p.get("lat") or hotel_lat
-                p_lng = p.get("lng") or hotel_lng
-                c_lat = new_stops[i].get("lat") or hotel_lat
-                c_lng = new_stops[i].get("lng") or hotel_lng
-                travel = _travel_mins(p_lat, p_lng, c_lat, c_lng)
-                new_stops[i] = {**new_stops[i], "arrival_clock": _min_to_clock(p_arr + p_dur + travel)}
-
-            backbone[day_key] = new_stops
-            log.info("restaurant injection: %s on Day_%d at %s (after '%s')",
-                     meal.get("meal_type"), day_num, meal_stop["arrival_clock"], prev.get("name"))
-
-    return backbone
-
-
-async def restaurant_node(state: TravelState) -> dict:
-    """Find restaurants for each day; inject into VRP backbone with ripple time adjustment."""
-    from ai_travel_agent.tools.dkb_tool import DestinationCuisineSearchTool
-    from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
-
-    tools = [SerpApiMapsSearchTool(), DestinationCuisineSearchTool()]
-    llm = ChatOpenAI(model=get_agent_model("restaurant_researcher"))
-    bound_llm, tool_map = bind_crewai_tools(llm, tools)
-    messages = [
-        SystemMessage(content=get_agent_prompt("restaurant_researcher")),
-        HumanMessage(content=_build_restaurant_task(state)),
-    ]
-    raw = await run_react_loop(bound_llm, messages, tool_map, max_iterations=12)
-
-    # Structured extraction → _RestaurantPlan
-    try:
-        extract_llm = ChatOpenAI(model=get_agent_model("restaurant_researcher")).with_structured_output(
-            _RestaurantPlan, method="function_calling"
-        )
-        plan: _RestaurantPlan = await extract_llm.ainvoke([
-            SystemMessage(content=(
-                "Extract meal stops from the research text. "
-                "For each meal: day (int, 1-based), meal_type ('lunch' or 'dinner'), "
-                "insert_after_stop (exact stop name from backbone), "
-                "name, lat, lng, photo_url, google_maps_url, duration_mins, cuisine. "
-                "Copy lat/lng/photo_url/google_maps_url VERBATIM from the research."
-            )),
-            HumanMessage(content=raw),
-        ])
-        meals = [m.model_dump() for m in plan.meals]
-        log.info("restaurant_node: %d meals extracted", len(meals))
-    except Exception as exc:
-        log.warning("restaurant structured extraction failed: %s — skipping injection", exc)
-        meals = []
-
-    backbone = dict(state.get("route_backbone") or {})
-    if meals:
-        backbone = _inject_meals_into_backbone(
-            backbone, meals, state["hotel_lat"], state["hotel_lng"]
-        )
-
-    log.info("restaurant_node done: enriched backbone for %d days", len(backbone))
-    return {"route_backbone": backbone}
-
-
 # ── Travel times node (Goong Distance Matrix) ──────────────────────────────────
 
 async def travel_times_node(state: TravelState) -> dict:
@@ -720,34 +455,25 @@ def _build_planner_task(state: TravelState) -> str:
         + (f"SPECIAL OCCASION: {special_occasions}\n" if special_occasions else "")
         + f"\nHOTEL: {hotel_name} (lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f})\n\n"
         + (transport_section if transport_section else "")
-        + "DAY BACKBONE (time-ordered stops per day; restaurants already injected):\n"
+        + "DAY BACKBONE (FINAL — selected, ordered, scheduled by the optimizer; includes meals):\n"
         + f"{backbone_str}\n\n"
-        + "EVENING POOL (night attractions — assign to Evening sections):\n"
+        + "EVENING POOL (night attractions — assign to Evening sections if they fit):\n"
         + f"{evening_str[:600]}\n\n"
-        + "WORKING WITH THE BACKBONE:\n"
-        + "- The backbone is a route-optimal DRAFT: ordered stops with draft arrival_clock,\n"
-        + "  real coordinates, and real road travel_mins_from_prev/distance_km_from_prev between\n"
-        + "  consecutive stops. It is NOT a script — use your planning judgment to refine it into\n"
-        + "  a final schedule that feels natural for a real traveler, while keeping stop ORDER and\n"
-        + "  the real travel times between them intact (you may shift clock times for a more\n"
-        + "  human rhythm; you may not imply a transit time that contradicts the real data).\n"
-        + "- type='depot' → hotel start (no activity card needed).\n"
-        + "- type='hotel_return' → return to hotel (no activity card needed).\n"
-        + "- type='lunch' → render in Lunch section; type='dinner' → Dinner section.\n"
-        + "- All other stops → group into Morning/Afternoon/Evening by the FINAL times you settle on.\n"
-        + "- COORDINATES: Copy lat/lng EXACTLY from each backbone stop. Never leave null, never\n"
-        + "  invent, never substitute hotel coordinates. Same for photo_url/google_maps_url/url.\n"
-        + "- Don't add stops beyond the backbone or drop ones that are in it — the set of places\n"
-        + "  per day is fixed; how you pace and frame them is yours to shape.\n"
-        + "- Fill Evening sections with items from evening_pool if they fit the day's energy.\n"
-        + "- TRANSIT NOTE: if travel_mins_from_prev is roughly >= 5 min, set transit_note to\n"
-        + "  '~X phút lái xe (Y km)' using the REAL numbers given. Leave null for hotel-based\n"
-        + "  activities (breakfast, check-in/out) and negligible gaps. Never fabricate or zero it.\n"
+        + "BINDING RULES (the backbone is authoritative — you write prose, not plans):\n"
+        + "- Do NOT add stops. Do NOT drop stops. Do NOT reorder stops. Keep the exact order.\n"
+        + "- Do NOT search for or invent restaurants — meals (type='lunch'/'dinner') are already chosen.\n"
+        + "- type='depot' → hotel start; type='hotel_return' → return to hotel (no activity card).\n"
+        + "- type='lunch' → Lunch section; type='dinner' → Dinner section; others → Morning/Afternoon/"
+        + "Evening by their arrival_clock.\n"
+        + "- COORDINATES/MEDIA: copy lat/lng/photo_url/google_maps_url/url EXACTLY from each stop. "
+        + "Never null, never invent, never substitute hotel coords.\n"
+        + "- You MAY write descriptions, themes, section labels, cost estimates, and transit_note text.\n"
+        + "- TRANSIT NOTE: if travel_mins_from_prev >= 5, set transit_note '~X phút lái xe (Y km)' from "
+        + "the REAL numbers. Null for hotel-based stops. Never fabricate.\n"
         + f"- All text in {language}. All costs in {currency}.\n"
-        + "- COST SUMMARY: fill cost_summary.budget with the user's stated BUDGET above (verbatim).\n"
-        + "  Costs are estimates — do not change the chosen places to force a budget match. If the\n"
-        + "  estimated grand_total clearly exceeds the budget, say so honestly in cost_summary.notes.\n"
-        + "- Output ONLY valid JSON matching the ItineraryJSON schema. No markdown fences.\n"
+        + "- COST SUMMARY: fill cost_summary.budget with the stated BUDGET verbatim; if grand_total "
+        + "exceeds budget, say so honestly in cost_summary.notes.\n"
+        + "- Output ONLY valid JSON matching ItineraryJSON. No markdown fences.\n"
         + (f"\nTraveler context and preferences:\n{planner_context}\n" if planner_context else "")
         + _memory_block(state)
     )
