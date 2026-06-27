@@ -14,6 +14,7 @@ from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, budget_tier_lin
 from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
 from ai_travel_agent.graph.state import TravelState
 from ai_travel_agent.optimization import solve_travel_itinerary
+from ai_travel_agent.optimization.utility import meal_policy, poi_utility, restaurant_utility
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +121,53 @@ def _filter_accepted_cards(state: TravelState) -> list[dict]:
     ]
 
 
+def _hitl_pref_by_id(state: TravelState) -> dict[str, str]:
+    """Map discovery card id → HITL reaction ('must_have' | 'interested' | 'rejected')."""
+    pref = PreferencePacket(**state["preference_packet"])
+    out: dict[str, str] = {}
+    for e in (pref.activities + pref.attractions):
+        out[e.id] = e.preference
+    return out
+
+
+def _build_optw_candidates(state: TravelState) -> list[dict]:
+    """Full discovery things-to-do pool → OP-TW candidate dicts.
+
+    HITL shaping: rejected excluded; must_have → mandatory + boost; interested → boost;
+    no reaction → base utility. Utility is deterministic (personalization via interests).
+    """
+    prefs = _hitl_pref_by_id(state)
+    interests = (state.get("activity_context") or {}).get("interests") or []
+    disc = state["discovery_result"]
+    raw = (disc.get("activities", []) or []) + (disc.get("attractions", []) or [])
+
+    candidates: list[dict] = []
+    for c in raw:
+        cid = c.get("id")
+        reaction = prefs.get(cid)
+        if reaction == "rejected":
+            continue
+        if c.get("lat") is None or c.get("lng") is None:
+            continue
+        candidates.append({
+            "id": cid or c.get("name"),
+            "name": c["name"],
+            "lat": c["lat"],
+            "lng": c["lng"],
+            "duration_mins": int((c.get("duration_hours") or 2.0) * 60),
+            "time_restriction": c.get("time_restriction") or "Day",
+            "utility": poi_utility(c, interests, reaction),
+            "mandatory": reaction == "must_have" or bool(c.get("is_must_have")),
+            "photo_url": c.get("photo_url"),
+            "google_maps_url": c.get("google_maps_url"),
+            "description": c.get("description", ""),
+            "rating": c.get("rating"),
+            "area": c.get("area", ""),
+            "url": c.get("url", ""),
+        })
+    return candidates
+
+
 def _parse_day1_arrival(state: TravelState) -> dict:
     """Extract Day 1 arrival timing from transport_result for the VRP solver."""
     transport_str = state.get("transport_result") or ""
@@ -151,19 +199,19 @@ def _parse_day1_arrival(state: TravelState) -> dict:
 
 
 def _parse_final_departure(state: TravelState) -> dict:
-    """Compute final day departure constraint from trip_type."""
+    """Final-day return cutoff. days_nights → noon checkout; full_days → 21:00 (allows dinner)."""
     trip_type = (state.get("task_packet") or {}).get("trip_type") or "full_days"
     if trip_type == "days_nights":
         return {"hour": 12, "minute": 0, "friction_buffer_mins": 30}
-    return {"hour": 17, "minute": 0, "friction_buffer_mins": 0}
+    return {"hour": 21, "minute": 0, "friction_buffer_mins": 0}
 
 
 async def route_optimizer_node(state: TravelState) -> dict:
-    """Run OR-Tools VRPTW to assign accepted attractions to per-day time-ordered routes."""
-    all_cards = _filter_accepted_cards(state)
+    """OP-TW: select + order + schedule the full discovery pool (HITL-shaped utility)
+    plus in-solver meals, into per-day time-ordered routes."""
+    all_cards = _build_optw_candidates(state)
     num_days = state["task_packet"]["days"]
 
-    # Split night-only attractions from VRP candidates
     vrp_candidates: list[dict] = []
     evening_pool: list[dict] = []
     for card in all_cards:
@@ -172,52 +220,39 @@ async def route_optimizer_node(state: TravelState) -> dict:
             evening_pool.append(card)
         else:
             vrp_candidates.append({
-                "id": card.get("id", card["name"]),
-                "name": card["name"],
-                "lat": card["lat"],
-                "lng": card["lng"],
+                "id": card["id"], "name": card["name"], "lat": card["lat"], "lng": card["lng"],
                 "duration_mins": card.get("duration_mins", 120),
-                "time_window_mins": (0, 480),  # Day/Anytime → full daytime window
-                "photo_url": card.get("photo_url"),
-                "google_maps_url": card.get("google_maps_url"),
-                "description": card.get("description", ""),
-                "rating": card.get("rating"),
-                "area": card.get("area", ""),
-                "url": card.get("url", ""),
+                "time_window_mins": (0, 720),
+                "utility": card["utility"], "mandatory": card["mandatory"],
+                "photo_url": card.get("photo_url"), "google_maps_url": card.get("google_maps_url"),
+                "description": card.get("description", ""), "rating": card.get("rating"),
+                "area": card.get("area", ""), "url": card.get("url", ""),
             })
 
     if not vrp_candidates:
-        raise ValueError(
-            "Not enough attractions selected for the trip length. "
-            "Please go back and select more activities or attractions."
-        )
+        raise ValueError("No attractions available to plan. Please select more activities.")
 
     agent_state = {
-        "hotel_info": {
-            "name": state["hotel_name"],
-            "lat": state["hotel_lat"],
-            "lng": state["hotel_lng"],
-        },
+        "hotel_info": {"name": state["hotel_name"], "lat": state["hotel_lat"], "lng": state["hotel_lng"]},
         "raw_attractions": vrp_candidates,
+        "meal_candidates": state.get("meal_candidates") or {"lunch": [], "dinner": []},
+        "meal_policy": meal_policy(),
         "day_1_arrival": _parse_day1_arrival(state),
         "final_day_departure": _parse_final_departure(state),
         "total_days": num_days,
     }
 
     result = solve_travel_itinerary(agent_state)
-
     if result["status"] == "FAILED":
-        raise ValueError(
-            "Not enough attractions selected for the trip length. "
-            "Please go back and select more activities or attractions."
-        )
+        raise ValueError("Optimizer could not build a feasible itinerary.")
 
-    backbone = result["backbone"]
-    total_stops = sum(
-        max(0, len(stops) - 2) for stops in backbone.values()
-    )
-    log.info("VRP backbone: %d days, %d total attraction stops", num_days, total_stops)
-    return {"route_backbone": backbone, "evening_pool": evening_pool}
+    log.info("OP-TW: %d days, utility=%.1f, dropped=%d",
+             num_days, result["diagnostics"]["total_utility"], len(result["diagnostics"]["dropped"]))
+    return {
+        "route_backbone": result["backbone"],
+        "evening_pool": evening_pool,
+        "optw_diagnostics": result["diagnostics"],
+    }
 
 
 # ── Restaurant node ────────────────────────────────────────────────────────────
@@ -241,6 +276,86 @@ class _RestaurantPlan(BaseModel):
 
 def _fmt_list(items: list) -> str:
     return ", ".join(items) if items else "none"
+
+
+# ── Restaurant candidates (pre-solver search) ──────────────────────────────────
+
+class _RestaurantCandidate(BaseModel):
+    name: str
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    photo_url: Optional[str] = None
+    google_maps_url: Optional[str] = None
+    cuisine: str = ""
+    rating: Optional[float] = None
+    meal_slot: str = "lunch"  # lunch | dinner
+
+
+class _RestaurantCandidatePool(BaseModel):
+    candidates: list[_RestaurantCandidate] = []
+
+
+async def restaurant_candidates_node(state: TravelState) -> dict:
+    """Search a small restaurant candidate pool (lunch + dinner) BEFORE OP-TW.
+    Does NOT place meals — the OP-TW solver selects/places them."""
+    from ai_travel_agent.tools.dkb_tool import DestinationCuisineSearchTool
+    from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
+
+    tp = state["task_packet"]
+    ctx = state.get("restaurant_context") or {}
+    tools = [SerpApiMapsSearchTool(), DestinationCuisineSearchTool()]
+    llm = ChatOpenAI(model=get_agent_model("restaurant_researcher"))
+    bound_llm, tool_map = bind_crewai_tools(llm, tools)
+
+    task = (
+        f"Find a CANDIDATE POOL of real restaurants in {tp['destination']} for a trip.\n"
+        f"Hotel area near lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
+        f"Must-try dishes: {_fmt_list(ctx.get('must_try_dishes') or [])}. "
+        f"Dietary: {_fmt_list(ctx.get('dietary_restrictions') or [])}.\n"
+        "Return 4-6 LUNCH options spread across the city and 4-6 DINNER options near the hotel. "
+        "Use Google Maps Search; copy name, gps coordinates, photo_url, google_maps_url, rating, "
+        "cuisine VERBATIM. Tag each with meal_slot 'lunch' or 'dinner'."
+    )
+    messages = [SystemMessage(content=get_agent_prompt("restaurant_researcher")),
+                HumanMessage(content=task)]
+    raw = await run_react_loop(bound_llm, messages, tool_map, max_iterations=12)
+
+    must_try = ctx.get("must_try_dishes") or []
+    try:
+        extract = ChatOpenAI(model=get_agent_model("restaurant_researcher")).with_structured_output(
+            _RestaurantCandidatePool, method="function_calling"
+        )
+        pool: _RestaurantCandidatePool = await extract.ainvoke([
+            SystemMessage(content="Extract the restaurant candidates verbatim from the research text."),
+            HumanMessage(content=raw),
+        ])
+        cands = [c.model_dump() for c in pool.candidates if c.lat is not None and c.lng is not None]
+    except Exception as exc:
+        log.warning("restaurant_candidates extraction failed: %s", exc)
+        cands = []
+
+    def _pack(slot: str, dur: int) -> list[dict]:
+        out = []
+        for c in cands:
+            if c.get("meal_slot", "lunch") != slot:
+                continue
+            out.append({
+                "id": f"{slot}:{c['name']}",
+                "name": c["name"],
+                "lat": c["lat"], "lng": c["lng"],
+                "utility": restaurant_utility(c, must_try),
+                "duration_mins": dur,
+                "photo_url": c.get("photo_url"),
+                "google_maps_url": c.get("google_maps_url"),
+                "cuisine": c.get("cuisine", ""),
+                "rating": c.get("rating"),
+            })
+        return out
+
+    meal_candidates = {"lunch": _pack("lunch", 60), "dinner": _pack("dinner", 75)}
+    log.info("restaurant_candidates: %d lunch, %d dinner",
+             len(meal_candidates["lunch"]), len(meal_candidates["dinner"]))
+    return {"meal_candidates": meal_candidates}
 
 
 def _memory_block(state: TravelState) -> str:

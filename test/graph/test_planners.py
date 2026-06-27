@@ -61,6 +61,10 @@ async def test_geocode_hotel_node_returns_coords():
 
 @pytest.mark.asyncio
 async def test_route_optimizer_node_returns_backbone():
+    """New OP-TW contract: route_optimizer_node consumes the FULL discovery pool
+    (not just accepted cards) — must_have cards become mandatory, cards with no
+    HITL reaction are still candidates (may be selected or dropped by utility),
+    and rejected cards are excluded. Diagnostics from the solver are returned."""
     from ai_travel_agent.graph.nodes.planners import route_optimizer_node
 
     state_with_coords = {
@@ -68,6 +72,7 @@ async def test_route_optimizer_node_returns_backbone():
         "hotel_name": "Anantara Hoi An",
         "hotel_lat": 15.8801,
         "hotel_lng": 108.3380,
+        "activity_context": {"interests": ["food", "culture"]},
         "preference_packet": {
             "hotels": [{"id": "h1", "name": "Anantara Hoi An", "preference": "must_have", "notes": ""}],
             "activities": [
@@ -77,6 +82,7 @@ async def test_route_optimizer_node_returns_backbone():
             "attractions": [
                 {"id": "t1", "name": "Hoi An Old Town", "preference": "must_have", "notes": ""},
                 {"id": "t2", "name": "My Son Sanctuary", "preference": "must_have", "notes": ""},
+                {"id": "t3", "name": "Tourist Trap", "preference": "rejected", "notes": ""},
             ],
             "general_notes": "",
         },
@@ -91,6 +97,11 @@ async def test_route_optimizer_node_returns_backbone():
                  "price": "10", "rating": 4.5, "area": "Old Town", "tags": [],
                  "url": None, "photo_url": None, "google_maps_url": None,
                  "time_restriction": "Day", "lat": 15.8800, "lng": 108.3370},
+                # No HITL reaction at all — must still be a candidate (full-pool contract).
+                {"id": "a3", "name": "Lantern Workshop", "type": "activity", "description": "",
+                 "price": "5", "rating": 4.2, "area": "Old Town", "tags": [],
+                 "url": None, "photo_url": None, "google_maps_url": None,
+                 "time_restriction": "Day", "lat": 15.8790, "lng": 108.3360},
             ],
             "attractions": [
                 {"id": "t1", "name": "Hoi An Old Town", "type": "attraction", "description": "",
@@ -101,6 +112,11 @@ async def test_route_optimizer_node_returns_backbone():
                  "price": "15", "rating": 4.7, "area": "Duy Xuyen", "tags": [],
                  "url": None, "photo_url": None, "google_maps_url": None,
                  "time_restriction": "Day", "lat": 15.7762, "lng": 108.1228},
+                # Rejected — must be excluded entirely from the candidate pool.
+                {"id": "t3", "name": "Tourist Trap", "type": "attraction", "description": "",
+                 "price": "20", "rating": 2.0, "area": "Old Town", "tags": [],
+                 "url": None, "photo_url": None, "google_maps_url": None,
+                 "time_restriction": "Day", "lat": 15.8000, "lng": 108.3000},
             ],
         },
     }
@@ -109,8 +125,22 @@ async def test_route_optimizer_node_returns_backbone():
 
     assert "route_backbone" in result
     assert "evening_pool" in result
+    assert "optw_diagnostics" in result
     assert "Day_1" in result["route_backbone"]
     assert "Day_2" in result["route_backbone"]
+
+    all_names = {
+        s["name"]
+        for stops in result["route_backbone"].values()
+        for s in stops
+    } | set(result["optw_diagnostics"]["dropped"])
+    # Rejected card never enters the candidate pool — can't appear as selected OR dropped.
+    assert "Tourist Trap" not in all_names
+    # Mandatory (must_have) cards are never dropped.
+    for must_have_name in ("Cooking Class", "Cyclo Tour", "Hoi An Old Town", "My Son Sanctuary"):
+        assert must_have_name not in result["optw_diagnostics"]["dropped"]
+    diag = result["optw_diagnostics"]
+    assert "total_utility" in diag and "selected" in diag
 
 
 # Append to test/graph/test_planners.py
