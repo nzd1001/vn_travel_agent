@@ -60,6 +60,26 @@ def test_late_day1_arrival_skips_lunch_gracefully():
     assert types.count("dinner") == 1  # dinner window still reachable
 
 
+def test_days_nights_final_day_early_checkout_feasible():
+    # Final day has an early-checkout cutoff (noon) — a days_nights trip where the
+    # last day ends well before the dinner window (18:00-20:30). Per-day End-cumul
+    # dinner anchoring must NOT be applied to the final day in this case, or the
+    # solver's domain becomes empty ([660,720] ∩ [0,150]) and the whole solve fails.
+    st = _state()
+    st["total_days"] = 2
+    st["final_day_departure"] = {"hour": 12, "minute": 0, "friction_buffer_mins": 30}
+    result = solve_travel_itinerary(st)
+    assert result["status"] == "SUCCESS"
+    # Day 1 (non-final, full day) should still get its meals normally.
+    day1 = [s.get("type") for s in result["backbone"]["Day_1"]]
+    assert day1.count("lunch") == 1
+    assert day1.count("dinner") == 1
+    # Day 2 (final, early checkout at noon) cannot reach the dinner window —
+    # it must be skipped, not force infeasibility.
+    day2 = [s.get("type") for s in result["backbone"]["Day_2"]]
+    assert day2.count("dinner") == 0
+
+
 def test_multiday_meals_pinned_to_correct_day_no_cross_leakage():
     st = _state()
     st["total_days"] = 2

@@ -191,18 +191,28 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     # morning/lunch window, causing cross-day meal starvation. Only anchor when
     # dinner is actually requested for this day (the case that needs the daily
     # horizon to extend into the evening); otherwise leave the default range.
-    if meal_pol.get("min_dinner", 1) > 0 and meal_specs.get("dinner"):
-        for day_id in range(num_days):
+    dinner_anchor = meal_pol.get("min_dinner", 1) > 0 and bool(meal_specs.get("dinner"))
+
+    # Anchor every NON-final day's End into the evening so interior days don't
+    # truncate before the dinner window (cross-day meal starvation). The final
+    # day is handled separately below so an early checkout can override.
+    if dinner_anchor:
+        for day_id in range(num_days - 1):
             time_dim.CumulVar(routing.End(day_id)).SetRange(DINNER_WINDOW[1], DAY_HORIZON_MINS)
 
     # Day 1: delayed start due to arrival
     if day1_start > 0:
         time_dim.CumulVar(routing.Start(0)).SetRange(day1_start, DAY_HORIZON_MINS)
 
-    # Final day: hard return cutoff
+    # Final day End:
+    #  - early checkout (days_nights, final_cutoff < horizon): cap the day, do NOT
+    #    force dinner — that day's dinner candidate is soft and will simply be skipped.
+    #  - otherwise (full_days): anchor into the evening like every other day so the
+    #    last day's dinner is reachable.
     if final_cutoff < DAY_HORIZON_MINS:
-        lower = DINNER_WINDOW[1] if (meal_pol.get("min_dinner", 1) > 0 and meal_specs.get("dinner")) else 0
-        time_dim.CumulVar(routing.End(num_days - 1)).SetRange(min(lower, final_cutoff), final_cutoff)
+        time_dim.CumulVar(routing.End(num_days - 1)).SetRange(0, final_cutoff)
+    elif dinner_anchor:
+        time_dim.CumulVar(routing.End(num_days - 1)).SetRange(DINNER_WINDOW[1], DAY_HORIZON_MINS)
 
     # SOFT meals: high-but-FINITE penalty + max_cardinality=1 → at most one meal per slot,
     # picked whenever one fits the window, but SKIPPED (penalty paid) instead of infeasible
