@@ -34,6 +34,8 @@ parser.add_argument("--start-date", default="2026-09-01", dest="start_date")
 parser.add_argument("--budget", default="medium - 2 trieu VND/ngay")
 parser.add_argument("--language", default="vi")
 parser.add_argument("--origin", default=None, help="Origin city if flight needed")
+parser.add_argument("--modify", default=None,
+                    help="HITL change request to test the modification round, e.g. 'cheaper hotels under 800k VND'")
 args = parser.parse_args()
 
 TRIP_ID = f"real-test-{args.destination.replace(' ', '-').lower()}-{args.days}d"
@@ -92,14 +94,13 @@ async def main():
         "planner_context":    {},
         "hotel_result":       "",
         "activity_result":    "",
-        "attraction_result":  "",
         "transport_result":   "",
     }
 
     # ── PHASE 1: Discovery ────────────────────────────────────────────────────
 
     hr("PHASE 1: Discovery")
-    print("  Running: hotel + activity + attraction researchers in parallel")
+    print("  Running: hotel + things-to-do researchers in parallel")
     print("  Then: synthesizer -> HITL interrupt\n")
 
     async for event in graph.astream_events(initial_state, config=config, version="v2"):
@@ -107,7 +108,7 @@ async def main():
         name = event.get("name", "")
         if evt == "on_chain_start" and name in {
             "context_extractor",
-            "hotel_researcher", "activity_researcher", "attraction_researcher",
+            "hotel_researcher", "activity_researcher",
             "transport_researcher", "synthesizer", "hitl_checkpoint",
         }:
             print(f"  [start] {name}")
@@ -117,7 +118,7 @@ async def main():
             print(f"           tool -> {name}  {short}")
         elif evt == "on_chain_end" and name in {
             "context_extractor",
-            "hotel_researcher", "activity_researcher", "attraction_researcher",
+            "hotel_researcher", "activity_researcher",
             "transport_researcher", "synthesizer",
         }:
             print(f"  [done]  {name}")
@@ -171,6 +172,61 @@ async def main():
             print(f"    [{f.get('id')}] {f.get('airline')} {f.get('flight_number')}  "
                   f"{f.get('origin_city')} -> {f.get('destination_city')}  {f.get('price')}")
 
+    # ── Optional: HITL modification round ─────────────────────────────────────
+
+    if args.modify:
+        hr("PHASE 1.5: HITL Modification Round")
+        print(f"  Change request: {args.modify}\n")
+
+        old_names = {
+            "hotels":      [h.get("name") for h in hotels],
+            "activities":  [a.get("name") for a in activities],
+            "attractions": [t.get("name") for t in attractions],
+        }
+
+        modify_packet = {
+            "hotels": [], "activities": [], "attractions": [],
+            "general_notes": "",
+            "action": "modify",
+            "modification_request": args.modify,
+        }
+
+        async for event in graph.astream_events(
+            Command(resume=modify_packet), config=config, version="v2"
+        ):
+            evt  = event.get("event", "")
+            name = event.get("name", "")
+            if evt == "on_chain_start" and name in {
+                "hitl_modification_router",
+                "hotel_researcher", "activity_researcher",
+                "synthesizer", "hitl_checkpoint",
+            }:
+                print(f"  [start] {name}")
+            elif evt == "on_tool_start":
+                tool_input = event.get("data", {}).get("input", "")
+                short = str(tool_input)[:80].replace("\n", " ")
+                print(f"           tool -> {name}  {short}")
+
+        state = await graph.aget_state(config)
+        if not state.next or not (state.tasks and state.tasks[0].interrupts):
+            print("\nERROR: Graph did not re-pause at HITL after modification round.")
+            print(f"next={state.next}")
+            return
+
+        new_discovery = state.tasks[0].interrupts[0].value
+        hotels      = new_discovery.get("hotels", [])
+        activities  = new_discovery.get("activities", [])
+        attractions = new_discovery.get("attractions", [])
+
+        section("Modification diff")
+        for cat, cards in (("hotels", hotels), ("activities", activities), ("attractions", attractions)):
+            new_names = [c.get("name") for c in cards]
+            changed = set(new_names) != set(old_names[cat])
+            print(f"  {cat:12s} {'REPLACED' if changed else 'unchanged'} ({len(old_names[cat])} -> {len(new_names)})")
+            if changed:
+                for n in new_names:
+                    print(f"      + {n}")
+
     # ── Auto-build preferences from discovery ─────────────────────────────────
 
     section("Auto-accepting preferences")
@@ -208,7 +264,7 @@ async def main():
     # ── PHASE 2: Planning ─────────────────────────────────────────────────────
 
     hr("PHASE 2: Planning")
-    print("  Running: geocode -> ILP -> restaurant -> planner -> finalize\n")
+    print("  Running: geocode -> route_optimizer -> restaurant -> planner -> finalize\n")
 
     async for event in graph.astream_events(
         Command(resume=preference_packet), config=config, version="v2"
@@ -216,7 +272,7 @@ async def main():
         evt  = event.get("event", "")
         name = event.get("name", "")
         if evt == "on_chain_start" and name in {
-            "geocode_hotel", "ilp_optimizer", "restaurant", "planner", "finalize",
+            "geocode_hotel", "route_optimizer", "restaurant", "planner", "finalize",
         }:
             print(f"  [start] {name}")
         elif evt == "on_tool_start":
@@ -224,7 +280,7 @@ async def main():
             short = str(tool_input)[:80].replace("\n", " ")
             print(f"           tool -> {name}  {short}")
         elif evt == "on_chain_end" and name in {
-            "geocode_hotel", "ilp_optimizer", "restaurant", "planner", "finalize",
+            "geocode_hotel", "route_optimizer", "restaurant", "planner", "finalize",
         }:
             print(f"  [done]  {name}")
 

@@ -72,6 +72,7 @@ export default function ItineraryView({ itinerary, itineraryJson, destination })
         <div className="itin-hotel-card">
           {hotelImg && (
             <img className="itin-hotel-card__img" src={hotelImg} alt={accommodation.name}
+              referrerPolicy="no-referrer"
               onError={e => { e.currentTarget.style.display = 'none'; }} />
           )}
           <div className="itin-hotel-card__body">
@@ -202,10 +203,10 @@ function ActivityCard({ activity }) {
               {isFree ? 'Free' : activity.cost}
             </span>
           )}
-          {activity.travel && (
-            <span className="itin-meta-item">
-              <span className="meta-icon">🚶</span>
-              {activity.travel}
+          {activity.transit_note && (
+            <span className="itin-meta-item itin-meta-item--transit">
+              <span className="meta-icon">🚗</span>
+              {activity.transit_note}
             </span>
           )}
           {linkUrl && (
@@ -218,18 +219,25 @@ function ActivityCard({ activity }) {
               {activity.google_maps_url ? '📍 Google Maps' : 'View ↗'}
             </a>
           )}
-          {!linkUrl && (activity.name || activity.address) && (
+          {!linkUrl && (activity.lat && activity.lng ? (
             <a
-              href={`https://www.google.com/maps/search/${encodeURIComponent(
-                [activity.name, activity.address].filter(Boolean).join(' ')
-              )}`}
+              href={`https://www.google.com/maps?q=${activity.lat},${activity.lng}`}
               target="_blank"
               rel="noopener noreferrer"
               className="itin-card__link"
             >
               📍 Maps
             </a>
-          )}
+          ) : activity.address ? (
+            <a
+              href={`https://www.google.com/maps/search/${encodeURIComponent(activity.address)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="itin-card__link"
+            >
+              📍 Maps
+            </a>
+          ) : null)}
         </div>
       </div>
       {/* Airline logo — shown instead of TripAdvisor photo for flight cards */}
@@ -238,6 +246,7 @@ function ActivityCard({ activity }) {
           className="itin-card__img itin-card__img--logo"
           src={logoUrl}
           alt={activity.name}
+          referrerPolicy="no-referrer"
           onError={e => { e.currentTarget.style.display = 'none'; }}
         />
       )}
@@ -248,6 +257,7 @@ function ActivityCard({ activity }) {
           className="itin-card__img"
           src={imgUrl}
           alt={activity.name}
+          referrerPolicy="no-referrer"
           onLoad={e => e.currentTarget.classList.add('itin-card__img--loaded')}
           onError={e => { e.currentTarget.style.display = 'none'; }}
         />

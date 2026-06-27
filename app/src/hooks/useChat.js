@@ -2,16 +2,16 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import {
   sendChatMessage, getSession,
   startOrchestratedPlanning, streamOrchestratedPlanning, submitPreferences,
-  startModification, streamModification, getOrchestrateStatus,
+  startModification, streamModification,
 } from '../utils/api';
 import { saveConversation } from '../utils/storage';
 
 const INITIAL_MSG = {
   role: 'assistant',
-  content: "Xin chào! 👋 I'm **Hành Trình AI**, your Vietnamese travel assistant. I'm excited to help you plan an amazing trip!\n\nWhere would you like to go? 🌍",
+  content: "Xin chào! 👋 Tôi là **Hành Trình AI**, trợ lý du lịch Việt Nam của bạn. Tôi lên kế hoạch cho các chuyến đi **trong nước Việt Nam** — từ Hà Nội và Hạ Long đến Đà Nẵng, Hội An, Đà Lạt và Phú Quốc.\n\nBạn muốn đi đâu ở Việt Nam? 🇻🇳",
 };
 
-export function useChat(tripId, initialMessages, initialItinerary, initialItineraryJson, initialPhase, userId, initialCheckpointData = null, initialSessionId = null, initialOrchestratedTripId = null) {
+export function useChat(tripId, initialMessages, initialItinerary, initialItineraryJson, initialPhase, userId, initialCheckpointData = null, initialSessionId = null, initialOrchestratedTripId = null, initialHitlRound = 0, initialLastPreferences = null) {
   const [messages, setMessages]           = useState(initialMessages ?? [INITIAL_MSG]);
   const [phase, setPhase]                 = useState(() => initialPhase ?? (initialMessages ? 'complete' : 'collecting'));
   const [tripInfo, setTripInfo]           = useState(null);
@@ -26,6 +26,9 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
   const [orchestratedTripId, setOrchestratedTripId] = useState(initialOrchestratedTripId);
   const [checkpointData, setCheckpointData]         = useState(initialCheckpointData);
   const [isSubmittingPrefs, setIsSubmittingPrefs]   = useState(false);
+  // HITL modification loop state
+  const [hitlRound, setHitlRound]           = useState(initialHitlRound);
+  const [lastPreferences, setLastPreferences] = useState(initialLastPreferences);
   // Modification mini-checkpoint state
   const [modifyCheckpointData, setModifyCheckpointData]     = useState(null);
   const [isSubmittingModifyPick, setIsSubmittingModifyPick] = useState(false);
@@ -176,8 +179,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
         const statusLabel = {
           context_extractor:    `Analyzing your preferences…`,
           hotel_researcher:     `Discovering hotels in ${tripInfo?.destination}…`,
-          activity_researcher:  `Finding activities…`,
-          attraction_researcher:`Finding attractions…`,
+          activity_researcher:  `Finding things to do…`,
           flight_researcher:    `Searching flights…`,
           synthesizer:          `Processing results…`,
           hitl_checkpoint:      `Preparing options…`,
@@ -224,22 +226,46 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
   const confirmPreferences = useCallback(async (preferencePacket) => {
     if (!orchestratedTripId) return;
     setIsSubmittingPrefs(true);
+    const isModifyRequest = preferencePacket.action === 'modify';
+    setLastPreferences(preferencePacket);
     try {
       await submitPreferences(orchestratedTripId, preferencePacket);
-      setPhase('planning');
-      setPlanStatus('Deep researching your picks…');
+      // 'updating_options' is intentionally never persisted to localStorage —
+      // a refresh mid-re-research degrades to the previous 'hitl' cards.
+      setPhase(isModifyRequest ? 'updating_options' : 'planning');
+      setPlanStatus(isModifyRequest ? 'Updating your options…' : 'Deep researching your picks…');
 
-      // Re-open SSE stream to track planning → complete
+      // Re-open SSE stream to track planning → complete (or → hitl on a modify round)
       if (cleanupRef.current) cleanupRef.current();
       const orchTripId = orchestratedTripId;
       cleanupRef.current = streamOrchestratedPlanning(orchTripId, (event) => {
         if (event.type === 'status') {
           const label = {
+            hitl_modification_router: 'Understanding your request…',
+            hotel_researcher:      'Re-discovering hotels…',
+            activity_researcher:   'Re-discovering things to do…',
+            synthesizer:           'Processing results…',
+            hitl_checkpoint:       'Preparing options…',
             restaurant: 'Finding restaurants…',
             planner:    'Building your itinerary…',
             finalize:   'Finalizing…',
           }[event.node] ?? event.node ?? event.message ?? '';
           setPlanStatus(label);
+        } else if (event.type === 'hitl_checkpoint') {
+          // Modification round complete — updated cards arrive, back to HITL
+          let cpData = event.discovery_result ?? {};
+          if (typeof cpData === 'string') { try { cpData = JSON.parse(cpData); } catch { cpData = {}; } }
+          setCheckpointData(cpData);
+          setPhase('hitl');
+          setPlanStatus('');
+          setHitlRound(r => {
+            const next = r + 1;
+            saveConversation(userId, tripId, {
+              messages, checkpointData: cpData, phase: 'hitl', sessionId,
+              orchestratedTripId: orchTripId, hitlRound: next, lastPreferences: preferencePacket,
+            });
+            return next;
+          });
         } else if (event.type === 'complete') {
           if (event.itinerary_json) setItineraryJson(event.itinerary_json);
           if (event.itinerary)      setItinerary(event.itinerary);
@@ -272,7 +298,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
     } finally {
       setIsSubmittingPrefs(false);
     }
-  }, [orchestratedTripId, userId, tripId, sessionId]);
+  }, [orchestratedTripId, userId, tripId, sessionId, messages]);
 
   // ── Modification mini-checkpoint ─────────────────────────────────────────
 
@@ -349,7 +375,7 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
     isLoading, planStatus,
     isModifying, modifyStatus,
     sessionId,
-    checkpointData, isSubmittingPrefs,
+    checkpointData, isSubmittingPrefs, hitlRound, lastPreferences,
     modifyCheckpointData, isSubmittingModifyPick,
     sendMessage, cancelConfirm, confirmPlanning, confirmPreferences,
     confirmModifyOption, cancelModifyCheckpoint,

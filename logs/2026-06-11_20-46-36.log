@@ -1,0 +1,35 @@
+2026-06-11 20:58:06 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Nature & Eco, must_have_places=1, dietary=none, pacing=relaxed
+2026-06-11 20:58:09 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-11 20:58:12 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-11 20:58:12 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-11 20:58:14 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-11 20:58:16 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-11 20:58:20 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=car, flights=0
+2026-06-11 20:58:30 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 5 tool calls processed
+2026-06-11 20:58:53 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 7 activities
+2026-06-11 20:58:59 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 7 attractions
+2026-06-11 20:59:19 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 5 hotels
+2026-06-11 20:59:57 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 5 hotels, 7 activities, 7 attractions
+2026-06-11 21:01:06 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Peaceful Garden Tam Cốc' geocoded via address → (20.1555, 105.9115)
+2026-06-11 21:01:06 [INFO] ai_travel_agent.optimization: VRP Day_1: 2 attraction stops, return at 15:58
+2026-06-11 21:01:06 [INFO] ai_travel_agent.optimization: VRP Day_2: 3 attraction stops, return at 16:02
+2026-06-11 21:01:06 [INFO] ai_travel_agent.optimization: VRP Day_3: 2 attraction stops, return at 13:43
+2026-06-11 21:01:06 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 7 total attraction stops
+2026-06-11 21:01:08 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-11 21:01:27 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 5 tool calls processed
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node: 6 meals extracted
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_1 at 15:20 (after 'Vườn Quốc gia Cúc Phương')
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_1 at 16:19 (after 'Vườn Quốc gia Cúc Phương')
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_2 at 13:49 (after 'Trang An Scenic Landscape Complex (Di sản Tràng An)')
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_2 at 17:09 (after 'Khu du lịch sinh thái Tràng An')
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_3 at 11:19 (after 'Bến Thuyền TAM CỐC')
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_3 at 14:41 (after 'Di sản Tràng An')
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 3 days
+2026-06-11 21:01:59 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_1: 5 stops enriched
+2026-06-11 21:02:00 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 24 min >> haversine 9 min for Gạo Restaurant & Bar Coffee — using haversine
+2026-06-11 21:02:00 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 24 min >> haversine 9 min for Khu du lịch sinh thái Tràng An — using haversine
+2026-06-11 21:02:00 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_2: 6 stops enriched
+2026-06-11 21:02:00 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_3: 5 stops enriched
+2026-06-11 21:03:27 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-11 21:03:27 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords_from_backbone: 0 activities got lat/lng (14 backbone entries)
+2026-06-11 21:03:42 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days

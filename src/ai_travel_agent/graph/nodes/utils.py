@@ -40,6 +40,24 @@ def wrap_for_bind(tool: Any) -> StructuredTool:
     )
 
 
+# Soft budget guidance per tier — selection bias, not a hard constraint.
+BUDGET_TIER_GUIDANCE = {
+    "economy": "favor street food, free or low-cost attractions, and modest paid experiences",
+    "mid-range": "balance cost and comfort — local restaurants, mainstream paid attractions and tours",
+    "upscale": "prefer quality dining and premium tours/experiences; comfort over cost",
+    "luxury": "fine dining, private tours, and premium experiences welcome; prioritize exceptional quality",
+}
+
+
+def budget_tier_line(state: dict) -> str:
+    """One-line budget tier hint for researcher/planner task prompts. Empty if no tier."""
+    tier = state.get("budget_tier") or ""
+    if not tier:
+        return ""
+    guidance = BUDGET_TIER_GUIDANCE.get(tier, "")
+    return f"BUDGET TIER: {tier}" + (f" — {guidance}" if guidance else "") + "\n"
+
+
 def bind_crewai_tools(llm: Any, tools: list) -> tuple[Any, dict[str, Any]]:
     """Bind CrewAI tools to an LLM for schema-aware tool calling.
 
@@ -60,6 +78,7 @@ async def run_react_loop(
     messages: list[BaseMessage],
     tool_map: dict[str, Any],
     max_iterations: int = 8,
+    config: dict | None = None,
 ) -> str:
     """Async ReAct loop: LLM call → execute tool calls → repeat until no tool calls.
 
@@ -68,6 +87,7 @@ async def run_react_loop(
         messages: Conversation history (mutated in place — caller sees appended messages).
         tool_map: Map of tool name → CrewAI tool instance for execution.
         max_iterations: Max number of LLM+tool rounds before returning.
+        config: Optional RunnableConfig (e.g. callbacks for usage tracking).
 
     Returns:
         The final LLM text response (content of the last AIMessage with no tool calls).
@@ -75,7 +95,7 @@ async def run_react_loop(
     response: AIMessage | None = None
 
     for iteration in range(max_iterations):
-        response = await bound_llm.ainvoke(messages)
+        response = await bound_llm.ainvoke(messages, config=config)
 
         if not response.tool_calls:
             return response.content or ""

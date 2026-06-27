@@ -5,17 +5,18 @@ from langgraph.types import Send
 from ai_travel_agent.graph.nodes.planners import (
     finalize_node,
     geocode_hotel_node,
-    ilp_optimizer_node,
     planner_node,
     restaurant_node,
+    route_optimizer_node,
+    travel_times_node,
 )
 from ai_travel_agent.graph.nodes.researchers import (
     activity_researcher_node,
-    attraction_researcher_node,
     hotel_researcher_node,
     transport_researcher_node,
 )
 from ai_travel_agent.graph.nodes.context_extractor import context_extractor_node
+from ai_travel_agent.graph.nodes.hitl_modification import hitl_modification_router_node
 from ai_travel_agent.graph.nodes.synthesizer import (
     hitl_checkpoint_node,
     synthesizer_node,
@@ -28,11 +29,36 @@ def _route_researchers(state: TravelState) -> list[Send]:
     sends = [
         Send("hotel_researcher", state),
         Send("activity_researcher", state),
-        Send("attraction_researcher", state),
     ]
     if state["task_packet"].get("origin_city"):
         sends.append(Send("transport_researcher", state))
     return sends
+
+
+MAX_HITL_ROUNDS = 3
+
+
+def _route_after_hitl(state: TravelState) -> str:
+    """After HITL resume: re-research loop on a valid modify request, else planning."""
+    pp = state.get("preference_packet") or {}
+    if (
+        pp.get("action") == "modify"
+        and (pp.get("modification_request") or "").strip()
+        and state.get("hitl_round", 0) < MAX_HITL_ROUNDS
+    ):
+        return "hitl_modification_router"
+    return "geocode_hotel"
+
+
+def _route_modification_researchers(state: TravelState) -> str | list[Send]:
+    """Fan-out to only the researchers the router targeted; no targets → re-present cards."""
+    targets = state.get("modification_targets") or []
+    sends = [
+        Send(f"{t}_researcher", state)
+        for t in targets
+        if t in ("hotel", "activity")
+    ]
+    return sends or "hitl_checkpoint"
 
 
 def build_travel_graph() -> StateGraph:
@@ -45,13 +71,14 @@ def build_travel_graph() -> StateGraph:
     g.add_node("context_extractor",     context_extractor_node)
     g.add_node("hotel_researcher",      hotel_researcher_node)
     g.add_node("activity_researcher",   activity_researcher_node)
-    g.add_node("attraction_researcher", attraction_researcher_node)
     g.add_node("transport_researcher",   transport_researcher_node)
     g.add_node("synthesizer",           synthesizer_node)
     g.add_node("hitl_checkpoint",       hitl_checkpoint_node)
+    g.add_node("hitl_modification_router", hitl_modification_router_node)
     g.add_node("geocode_hotel",         geocode_hotel_node)
-    g.add_node("ilp_optimizer",         ilp_optimizer_node)
+    g.add_node("route_optimizer",       route_optimizer_node)
     g.add_node("restaurant",            restaurant_node)
+    g.add_node("travel_times",          travel_times_node)
     g.add_node("planner",               planner_node)
     g.add_node("finalize",              finalize_node)
 
@@ -60,14 +87,21 @@ def build_travel_graph() -> StateGraph:
 
     g.add_edge("hotel_researcher",       "synthesizer")
     g.add_edge("activity_researcher",    "synthesizer")
-    g.add_edge("attraction_researcher",  "synthesizer")
     g.add_edge("transport_researcher",   "synthesizer")
 
     g.add_edge("synthesizer",     "hitl_checkpoint")
-    g.add_edge("hitl_checkpoint", "geocode_hotel")
-    g.add_edge("geocode_hotel",   "ilp_optimizer")
-    g.add_edge("ilp_optimizer",   "restaurant")
-    g.add_edge("restaurant",      "planner")
+    g.add_conditional_edges(
+        "hitl_checkpoint", _route_after_hitl,
+        ["geocode_hotel", "hitl_modification_router"],
+    )
+    g.add_conditional_edges(
+        "hitl_modification_router", _route_modification_researchers,
+        ["hotel_researcher", "activity_researcher", "hitl_checkpoint"],
+    )
+    g.add_edge("geocode_hotel",     "route_optimizer")
+    g.add_edge("route_optimizer",   "restaurant")
+    g.add_edge("restaurant",      "travel_times")
+    g.add_edge("travel_times",    "planner")
     g.add_edge("planner",         "finalize")
     g.add_edge("finalize",        END)
 
@@ -93,7 +127,7 @@ async def _mod_hotel_researcher_node(state: ModificationState) -> dict:
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
-    from ai_travel_agent.graph.prompts import get_agent_prompt
+    from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
     from ai_travel_agent.tools.booking_tool import (
         BookingHotelDetailsTool,
         BookingSearchHotelsTool,
@@ -101,7 +135,7 @@ async def _mod_hotel_researcher_node(state: ModificationState) -> dict:
     )
     mod = state["modification"]
     tools = [BookingSearchLocationsTool(), BookingSearchHotelsTool(), BookingHotelDetailsTool()]
-    llm = ChatOpenAI(model="gpt-4o-mini")
+    llm = ChatOpenAI(model=get_agent_model("hotel_researcher"))
     bound_llm, tool_map = bind_crewai_tools(llm, tools)
     messages = [
         SystemMessage(content=get_agent_prompt("hotel_researcher")),
@@ -119,11 +153,11 @@ async def _mod_restaurant_researcher_node(state: ModificationState) -> dict:
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
-    from ai_travel_agent.graph.prompts import get_agent_prompt
+    from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
     from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
     mod = state["modification"]
     tools = [SerpApiMapsSearchTool()]
-    llm = ChatOpenAI(model="gpt-4o-mini")
+    llm = ChatOpenAI(model=get_agent_model("restaurant_researcher"))
     bound_llm, tool_map = bind_crewai_tools(llm, tools)
     messages = [
         SystemMessage(content=get_agent_prompt("restaurant_researcher")),
@@ -141,11 +175,11 @@ async def _mod_activity_researcher_node(state: ModificationState) -> dict:
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
-    from ai_travel_agent.graph.prompts import get_agent_prompt
+    from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
     from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
     mod = state["modification"]
     tools = [SerpApiMapsSearchTool()]
-    llm = ChatOpenAI(model="gpt-4o-mini")
+    llm = ChatOpenAI(model=get_agent_model("attractions_researcher"))
     bound_llm, tool_map = bind_crewai_tools(llm, tools)
     messages = [
         SystemMessage(content=get_agent_prompt("attractions_researcher")),
@@ -165,7 +199,7 @@ async def _modification_planner_node(state: ModificationState) -> dict:
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.api.itinerary_schema import ItineraryJSON
-    from ai_travel_agent.graph.prompts import get_agent_prompt
+    from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
 
     mod = state["modification"]
     current = mod.get("current_itinerary_json", {})
@@ -173,7 +207,7 @@ async def _modification_planner_node(state: ModificationState) -> dict:
     day_scope = f"Day {day} only" if day else "all days"
     research = state.get("research_result", "")
 
-    llm = ChatOpenAI(model="gpt-4o").with_structured_output(ItineraryJSON)
+    llm = ChatOpenAI(model=get_agent_model("modification_planner")).with_structured_output(ItineraryJSON)
     task = (
         f"Apply this modification to the itinerary ({day_scope}): {mod.get('details', '')}\n"
         f"Trip context: {mod.get('trip_context', '')}\n"

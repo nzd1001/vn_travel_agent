@@ -30,10 +30,12 @@ def _best_thumbnail(item: dict) -> str:
 
 # ── Low-level helper (used by orchestrator for HITL card enrichment) ──────────
 
-def serpapi_maps_search(name: str, destination: str) -> dict | None:
+def serpapi_maps_search(name: str, destination: str, hl: str = "vi") -> dict | None:
     """Return first local_result from SerpAPI Google Maps search, or None.
 
     Used as fallback enrichment when a HitlCard has no TripAdvisor URL.
+    `hl` sets the result language — pass "en" when the query is English so
+    returned titles are comparable (used by eval_grounding).
     """
     if not SERPAPI_KEY:
         return None
@@ -42,7 +44,7 @@ def serpapi_maps_search(name: str, destination: str) -> dict | None:
         "q": f"{name} {destination}",
         "type": "search",
         "api_key": SERPAPI_KEY,
-        "hl": "vi",
+        "hl": hl,
         "gl": "vn",
     }
     try:
@@ -55,10 +57,16 @@ def serpapi_maps_search(name: str, destination: str) -> dict | None:
                     raise
                 logger.warning("SerpAPI enrichment timeout on attempt 1, retrying…")
         r.raise_for_status()
-        results = r.json().get("local_results", [])
-        if not results:
-            return None
-        item = results[0]
+        data = r.json()
+        results = data.get("local_results", [])
+        if results:
+            item = results[0]
+        else:
+            # Specific-place queries resolve to a single place_results object
+            # instead of a local_results array
+            item = data.get("place_results")
+            if not item:
+                return None
         item["thumbnail"] = _best_thumbnail(item)
         return item
     except Exception as exc:

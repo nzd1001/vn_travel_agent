@@ -34,10 +34,23 @@ def validate_photo_url(url: str | None) -> str | None:
 
 
 def enrich_missing_urls(cards: list, destination: str) -> list:
-    """For activities/attractions missing photo_url or google_maps_url, fetch from SerpAPI."""
+    """For things-to-do cards missing/invalid photo_url or google_maps_url, fetch from SerpAPI.
+
+    A photo_url counts as present only if it passes validate_photo_url — the LLM
+    synthesizer can pass through stale or fabricated URLs that are non-empty but
+    fail to load in the browser, which the frontend's onError then hides. Treating
+    those as missing forces a fresh, loadable thumbnail to be fetched.
+    """
     from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
     for card in cards:
-        has_photo = bool(card.get("photo_url") if isinstance(card, dict) else card.photo_url)
+        raw_photo = card.get("photo_url") if isinstance(card, dict) else card.photo_url
+        has_photo = bool(validate_photo_url(raw_photo))
+        if not has_photo and raw_photo:
+            # Drop the unloadable URL so the card doesn't keep a dead image.
+            if isinstance(card, dict):
+                card["photo_url"] = None
+            else:
+                card.photo_url = None
         has_maps = bool(card.get("google_maps_url") if isinstance(card, dict) else card.google_maps_url)
         if has_photo and has_maps:
             continue
@@ -66,17 +79,16 @@ def enrich_hotel_urls(hotels: list, destination: str) -> list:
     """Fetch photo_url for hotels missing one (Booking.com returns no photos)."""
     from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
     for card in hotels:
-        has_photo = bool(card.get("photo_url") if isinstance(card, dict) else card.photo_url)
-        if has_photo:
+        raw_photo = card.get("photo_url") if isinstance(card, dict) else card.photo_url
+        if validate_photo_url(raw_photo):
             continue
         name = card.get("name") if isinstance(card, dict) else card.name
         result = serpapi_maps_search(name, destination)
-        if result:
-            photo = validate_photo_url(result.get("thumbnail"))
-            if isinstance(card, dict):
-                card["photo_url"] = photo
-            else:
-                card.photo_url = photo
+        photo = validate_photo_url(result.get("thumbnail")) if result else None
+        if isinstance(card, dict):
+            card["photo_url"] = photo
+        else:
+            card.photo_url = photo
     return hotels
 
 
@@ -84,7 +96,13 @@ def enrich_restaurant_urls(restaurants: list, destination: str) -> list:
     """Fetch SerpAPI data for restaurants missing valid photo_url or place_id google_maps_url."""
     from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
     for card in restaurants:
-        has_photo = bool(card.get("photo_url") if isinstance(card, dict) else card.photo_url)
+        raw_photo = card.get("photo_url") if isinstance(card, dict) else card.photo_url
+        has_photo = bool(validate_photo_url(raw_photo))
+        if not has_photo and raw_photo:
+            if isinstance(card, dict):
+                card["photo_url"] = None
+            else:
+                card.photo_url = None
         gm_url = card.get("google_maps_url") if isinstance(card, dict) else card.google_maps_url
         has_place_id = bool(gm_url and "place_id" in gm_url)
         if has_photo and has_place_id:

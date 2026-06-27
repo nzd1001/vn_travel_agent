@@ -23,35 +23,6 @@ export async function getSession(sessionId) {
   return res.json();
 }
 
-export async function startPlanning(tripId, tripInfo) {
-  const res = await fetch('/api/plan/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ trip_id: tripId, trip_info: tripInfo }),
-  });
-  if (!res.ok) throw new Error(`Plan API error ${res.status}`);
-  return res.json();
-}
-
-/**
- * Subscribe to SSE planning events. Returns a cleanup function.
- */
-export function streamPlanning(tripId, onEvent) {
-  const es = new EventSource(`/api/plan/${tripId}/stream`);
-  es.onmessage = (e) => {
-    const data = JSON.parse(e.data);
-    onEvent(data);
-    if (data.type === 'complete' || data.type === 'error') {
-      es.close();
-    }
-  };
-  es.onerror = () => {
-    onEvent({ type: 'error', message: 'Connection to server lost' });
-    es.close();
-  };
-  return () => es.close();
-}
-
 export function getDownloadUrl(tripId) {
   return `/api/langgraph/${tripId}/download/zip`;
 }
@@ -103,14 +74,6 @@ export function streamOrchestratedPlanning(tripId, onEvent) {
   };
   es.onerror = (e) => console.warn('[SSE] error/reconnect', e.type, es.readyState);
   return () => { console.log('[SSE] cleanup'); es.close(); };
-}
-
-export async function getOrchestrateStatus(tripId) {
-  const res = await fetch(`/api/orchestrate/${tripId}/status`, {
-    headers: { ...authHeaders() },
-  });
-  if (!res.ok) return null;
-  return res.json();
 }
 
 export async function submitPreferences(tripId, preferencePacket) {

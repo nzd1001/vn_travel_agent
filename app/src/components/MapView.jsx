@@ -27,12 +27,20 @@ function extractDays(itineraryJson, destination) {
   const fallbackQuery = (name, address) =>
     address?.trim() ? address.trim() : destination ? `${name}, ${destination}` : name;
 
+  // Section labels that indicate transit descriptions, not mappable places
+  const TRANSIT_LABELS = /transport|transit|di chuy[eể]n|ph[uư][oơ]ng ti[eệ]n/i;
+
   const days = (itineraryJson.days ?? []).map((day) => {
     const seen = new Set();
     const places = [];
     for (const section of day.sections ?? []) {
+      const isTransitSection = TRANSIT_LABELS.test(section.label ?? '');
       for (const act of section.activities ?? []) {
         if (!act.name || seen.has(act.name)) continue;
+        // Skip transit-section activities that have no specific place URL
+        // (they're travel descriptions, not locations). Keep if google_maps_url
+        // present (e.g. a specific airport terminal).
+        if (isTransitSection && !act.google_maps_url) continue;
         seen.add(act.name);
         places.push({
           name: act.name,
@@ -240,9 +248,11 @@ export default function MapView({ itineraryJson, destination }) {
         for (const marker of day.markers) {
           const el = document.createElement('div');
 
-          const fallbackMapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
-            marker.address ? `${marker.name}, ${marker.address}` : marker.name
-          )}`;
+          const fallbackMapsUrl = marker.coords
+            ? `https://www.google.com/maps?q=${marker.coords[1]},${marker.coords[0]}`
+            : marker.address
+              ? `https://www.google.com/maps/search/${encodeURIComponent(marker.address)}`
+              : `https://www.google.com/maps/search/${encodeURIComponent(marker.name)}`;
 
           if (marker.isHotel) {
             // Hotel marker — rounded square, house icon, Booking link in popup

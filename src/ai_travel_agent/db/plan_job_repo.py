@@ -189,6 +189,19 @@ def load_trip_inputs(db: Session, *, trip_id: str):
     return task_packet
 
 
+def clear_preference_packet(db: Session, *, trip_id: str) -> None:
+    """Consume-once: NULL out preference_packet_json after it has been passed to the graph.
+
+    Prevents a later stream reconnect from replaying a stale Command(resume=...) —
+    critical for multi-round HITL where the graph re-interrupts after a modify request.
+    """
+    db.execute(
+        text("UPDATE plan_jobs SET preference_packet_json = NULL, updated_at = :now WHERE id = :id"),
+        {"id": trip_id, "now": _now()},
+    )
+    db.commit()
+
+
 def mark_trip_resuming(db: Session, *, trip_id: str, preference_packet: dict) -> None:
     """Store PreferencePacket dict so load_trip_inputs returns Command(resume=...) on next call."""
     db.execute(

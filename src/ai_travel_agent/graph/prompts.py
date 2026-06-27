@@ -22,3 +22,9 @@ def get_agent_prompt(agent_name: str) -> str:
     goal = cfg.get("goal", "").strip()
     backstory = cfg.get("backstory", "").strip()
     return f"Role: {role}\n\nGoal: {goal}\n\n{backstory}"
+
+
+def get_agent_model(agent_name: str, default: str = "gpt-4o-mini") -> str:
+    """Return the OpenAI model configured for agent_name's `llm:` field in agents.yaml."""
+    config = _load_agents_config()
+    return config.get(agent_name, {}).get("llm", default)

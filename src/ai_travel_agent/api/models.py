@@ -27,6 +27,7 @@ class TripInfo(BaseModel):
     language: str = "vi"  # "vi" = Vietnamese, "en" = English; detected from chat language
     origin_city: Optional[str] = None  # departure city; set only when flight is needed
     transport: Optional[str] = None   # preferred transport mode: flight | car | bus | train | taxi | motorbike
+    trip_type: Optional[str] = None  # "full_days" | "days_nights"
 
 
 class ModificationRequest(BaseModel):
@@ -48,12 +49,6 @@ class ChatResponse(BaseModel):
     trip_info: Optional[TripInfo] = None
     modification_requested: bool = False
     modification_request: Optional[ModificationRequest] = None
-    session_id: Optional[str] = None
-
-
-class PlanRequest(BaseModel):
-    trip_id: str
-    trip_info: TripInfo
     session_id: Optional[str] = None
 
 

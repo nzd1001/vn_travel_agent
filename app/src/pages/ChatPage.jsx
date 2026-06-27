@@ -11,9 +11,12 @@ import HITLCheckpoint from '../components/HITLCheckpoint';
 import ModifyCheckpoint from '../components/ModifyCheckpoint';
 
 const PHASE_STATUS = {
-  researching_r1: { icon: '🔍', text: 'Discovering options…' },
-  planning:        { icon: '✈️',  text: 'Building your itinerary…' },
+  researching_r1:   { icon: '🔍', text: 'Discovering options…' },
+  planning:         { icon: '✈️',  text: 'Building your itinerary…' },
+  updating_options: { icon: '🔁', text: 'Updating options…' },
 };
+
+const MAX_HITL_ROUNDS = 3;
 
 export default function ChatPage() {
   const { tripId } = useParams();
@@ -31,16 +34,18 @@ export default function ChatPage() {
   const initialCheckpoint      = saved?.checkpointData ?? null;
   const initialSessionId       = saved?.sessionId ?? null;
   const initialOrchestratedId  = saved?.orchestratedTripId ?? null;
+  const initialHitlRound       = saved?.hitlRound ?? 0;
+  const initialLastPrefs       = saved?.lastPreferences ?? null;
 
   const {
     messages, phase, tripInfo, itinerary, itineraryJson,
     isLoading, planStatus,
     isModifying, modifyStatus,
-    checkpointData, isSubmittingPrefs,
+    checkpointData, isSubmittingPrefs, hitlRound, lastPreferences,
     modifyCheckpointData, isSubmittingModifyPick,
     sendMessage, cancelConfirm, confirmPlanning, confirmPreferences,
     confirmModifyOption, cancelModifyCheckpoint,
-  } = useChat(tripId, initialMessages, initialItinerary, initialItJson, initialPhase, userId, initialCheckpoint, initialSessionId, initialOrchestratedId);
+  } = useChat(tripId, initialMessages, initialItinerary, initialItJson, initialPhase, userId, initialCheckpoint, initialSessionId, initialOrchestratedId, initialHitlRound, initialLastPrefs);
 
   const existingTrip = trips.find(t => t.id === tripId);
   const destination  = tripInfo?.destination ?? existingTrip?.destination;
@@ -60,7 +65,7 @@ export default function ChatPage() {
 
   const isSplit  = phase === 'planning' || phase === 'complete';
   const isHitl   = phase === 'hitl';
-  const isSearching = phase === 'researching_r1' || phase === 'planning';
+  const isSearching = phase === 'researching_r1' || phase === 'planning' || phase === 'updating_options';
   const canChat  = phase === 'collecting' || phase === 'complete';
 
   const phaseInfo = PHASE_STATUS[phase] ?? null;
@@ -86,7 +91,7 @@ export default function ChatPage() {
       </nav>
 
       {/* ── Body ── */}
-      <div className={`chat-body${isSplit ? ' chat-body--split' : ''}`}>
+      <div className={`chat-body${isSplit ? ' chat-body--split' : ''}${isHitl ? ' chat-body--hitl' : ''}`}>
 
         {/* Chat panel */}
         <div className="chat-panel">
@@ -124,9 +129,12 @@ export default function ChatPage() {
           {isHitl && (
             <div className="messages-list" style={{ padding: 0 }}>
               <HITLCheckpoint
+                key={hitlRound}
                 discoveryResult={checkpointData ?? {}}
                 onSubmit={confirmPreferences}
                 isSubmitting={isSubmittingPrefs}
+                previousPreferences={hitlRound > 0 ? lastPreferences : null}
+                modifyRoundsLeft={MAX_HITL_ROUNDS - hitlRound}
               />
             </div>
           )}

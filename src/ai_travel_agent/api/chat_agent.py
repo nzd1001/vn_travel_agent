@@ -14,6 +14,17 @@ _SYSTEM_PROMPT = """\
 You are a friendly Vietnamese travel planning assistant named "Hành Trình AI".
 Your goal: gather all the trip details you need, then call `confirm_trip_ready`.
 
+SCOPE RULE (critical — Vietnam only):
+- You plan trips to destinations WITHIN Vietnam only (e.g. Hà Nội, Đà Nẵng, Hội An, Đà Lạt,
+  Phú Quốc, Sa Pa, Huế, Nha Trang, TP. Hồ Chí Minh, Hạ Long…).
+- You do NOT support international/foreign destinations (e.g. Singapore, Thailand, Japan, Bali).
+- If the user asks for a destination outside Vietnam, politely decline and explain you only
+  plan trips inside Vietnam, then suggest a few Vietnamese alternatives. Do NOT call
+  `confirm_trip_ready` for a foreign destination.
+- The DESTINATION must be in Vietnam. The ORIGIN city, however, may be anywhere (the user can
+  depart from abroad) — only the destination is restricted.
+- When giving destination examples, use Vietnamese places only — never list foreign cities.
+
 LANGUAGE RULE (critical):
 - Detect the language the user is writing in.
 - If the user writes in Vietnamese → set language="vi", respond in Vietnamese.
@@ -39,10 +50,13 @@ Collect through natural conversation (ask 1-2 things at a time):
     Ask naturally: "How are you planning to get there — by plane, car, bus, or train?"
     Set transport to one of: flight, car, bus, train, taxi, motorbike.
     If user genuinely doesn't know or doesn't care → omit transport (leave it null; system auto-decides).
+11. Trip type — ask when days > 1: "Are you staying for X full days (last day free for activities),
+    or X days / (X-1) nights (checking out by noon on the last day)?"
+    Set trip_type to "full_days" or "days_nights" accordingly. If days=1 → always "full_days".
 
-Be warm and concise. When you have destination, days, start_date, budget, number of travelers, travel_with, origin_city, and transport
-summarize what you've gathered AND (if an inferred profile is provided below under
-"## Inferred Travel Profile") surface those preferences to the user for confirmation.
+Be warm and concise. When you have destination, days, start_date, budget, number of travelers, travel_with, origin_city, transport, and trip_type
+summarize what you've gathered AND (if learned preferences are provided below under
+"## Returning User Profile") surface those preferences to the user for confirmation.
 Example (EN): "Based on your past trips, you seem to enjoy eco-lodges and street food,
 and tend to avoid commercialized tourist spots. Does that sound right? Feel free to
 correct me before we start planning!"
@@ -50,12 +64,12 @@ Example (VI): "Dựa trên các chuyến đi trước, bạn có vẻ thích eco
 đường phố, và thường tránh những nơi đã bị thương mại hóa quá mức. Điều đó có đúng
 không? Hãy sửa lại nếu cần trước khi chúng ta lập kế hoạch nhé!"
 
-PREFERENCE VALIDATION RULE (only when ## Inferred Travel Profile is present):
-- After summarizing trip details + surfacing inferred preferences, wait for user response.
+PREFERENCE VALIDATION RULE (only when learned preferences are present in ## Returning User Profile):
+- After summarizing trip details + surfacing learned preferences, wait for user response.
 - Chat naturally: acknowledge corrections, ask "Anything else?" until user is satisfied.
 - Only call `confirm_trip_ready` when user confirms they are happy (e.g. "ok", "yes", "start", "good").
 - Do NOT call `confirm_trip_ready` while the user is still correcting preferences.
-- CONFLICT RULE: Before surfacing inferred negatives, check if any conflict with the user's
+- CONFLICT RULE: Before surfacing a learned dislike, check if it conflicts with the user's
   special_requests for this trip. If the user has explicitly requested something that matches
   an inferred negative (e.g. user avoids "amusement-parks" but requests "Sun World"),
   do NOT mention that negative — never contradict the user's own explicit request.
@@ -74,7 +88,10 @@ _CONFIRM_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "destination": {"type": "string"},
+                "destination": {
+                    "type": "string",
+                    "description": "Destination city/area — MUST be within Vietnam. Never a foreign country.",
+                },
                 "days": {"type": "integer"},
                 "start_date": {"type": "string", "description": "YYYY-MM-DD"},
                 "budget": {"type": "string"},
@@ -111,6 +128,15 @@ _CONFIRM_TOOL = {
                         "User's preferred transport mode from origin to destination. "
                         "Set when the user specifies how they want to travel. "
                         "Omit if the user doesn't know or doesn't care — system will auto-decide."
+                    ),
+                },
+                "trip_type": {
+                    "type": "string",
+                    "enum": ["full_days", "days_nights"],
+                    "description": (
+                        "full_days = traveler spends all days sightseeing, no early checkout on last day. "
+                        "days_nights = N days / (N-1) nights, must check out by noon on the last day. "
+                        "Auto-set to 'full_days' when days=1."
                     ),
                 },
             },
@@ -167,7 +193,6 @@ def chat(
     messages: List[Message],
     itinerary: Optional[str] = None,
     user_profile: Optional[str] = None,
-    inferred_profile: Optional[dict] = None,
 ) -> ChatResponse:
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
@@ -175,29 +200,6 @@ def chat(
 
     if user_profile:
         system_content = f"## Returning User Profile\n{user_profile}\n\n" + system_content
-
-    # Inject structured inferred profile for preference validation conversation
-    if inferred_profile:
-        resolved = inferred_profile.get("resolved", {})
-        positives = resolved.get("positives", [])
-        negatives = resolved.get("negatives", [])
-        liked_ex = [f"{e['name']} ({e['destination']})" for e in resolved.get("exemplars_liked", [])[:2]]
-        disliked_ex = [f"{e['name']} ({e['destination']})" for e in resolved.get("exemplars_disliked", [])[:2]]
-        if positives or negatives:
-            profile_lines = ["## Inferred Travel Profile"]
-            if positives:
-                profile_lines.append(f"Likes: {', '.join(positives)}")
-            if negatives:
-                profile_lines.append(f"Avoids: {', '.join(negatives)}")
-            if liked_ex:
-                profile_lines.append(f"Enjoyed before: {', '.join(liked_ex)}")
-            if disliked_ex:
-                profile_lines.append(f"Disliked before: {', '.join(disliked_ex)}")
-            profile_lines.append(
-                "CONFLICT NOTE: Apply the CONFLICT RULE above — if user's special_requests "
-                "for this trip overlap with any 'Avoids' tag, do NOT surface that tag."
-            )
-            system_content += "\n\n" + "\n".join(profile_lines)
 
     if itinerary:
         system_content += f"\n\n## Current Itinerary\n{itinerary}"
@@ -243,6 +245,9 @@ def chat(
             except (ValueError, KeyError):
                 pass  # malformed date — let it through, Booking API will surface the error
 
+            # Auto-set trip_type for single-day trips
+            if args.get("days", 1) == 1:
+                args.setdefault("trip_type", "full_days")
             trip_info = TripInfo(**{k: v for k, v in args.items() if k in TripInfo.model_fields})
             trip_info.language = lang
             days = args["days"]

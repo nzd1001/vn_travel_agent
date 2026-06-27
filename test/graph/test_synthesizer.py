@@ -15,9 +15,7 @@ BASE_STATE = {
     "user_id": None,
     "trip_id": "test-synth-1",
     "hotel_result": "Hotels: Sofitel Legend Metropole Hanoi, price 250 USD/night, rating 9.2",
-    "activity_result": "Activities: cyclo tour Old Quarter, cooking class",
-    "attraction_result": "Attractions: Hoan Kiem Lake, Temple of Literature",
-    "flight_result": "",
+    "activity_result": "Things to do: cyclo tour Old Quarter, cooking class, Hoan Kiem Lake, Temple of Literature",
 }
 
 MOCK_DISCOVERY = {
@@ -78,3 +76,29 @@ def test_validate_photo_url_rejects_auth_required():
     from ai_travel_agent.graph.enrichment import validate_photo_url
     assert validate_photo_url("https://lh5.googleusercontent.com/AF1Qip...") is None
     assert validate_photo_url(None) is None
+
+
+@pytest.mark.asyncio
+async def test_hitl_checkpoint_writes_dkb_only_on_first_round():
+    """DKB cache write happens on round 0 but is skipped on modification rounds."""
+    from ai_travel_agent.graph.nodes import synthesizer as synth_mod
+
+    state = {
+        **BASE_STATE,
+        "discovery_result": MOCK_DISCOVERY,
+        "hitl_round": 0,
+    }
+    fake_packet = {"hotels": [], "activities": [], "attractions": [], "general_notes": ""}
+
+    with patch.object(synth_mod, "enrich_hotel_urls", side_effect=lambda c, d: c), \
+         patch.object(synth_mod, "enrich_missing_urls", side_effect=lambda c, d: c), \
+         patch.object(synth_mod, "enrich_restaurant_urls", side_effect=lambda c, d: c), \
+         patch.object(synth_mod, "write_discovery_to_dkb") as mock_dkb, \
+         patch.object(synth_mod, "interrupt", return_value=fake_packet):
+        result = await synth_mod.hitl_checkpoint_node(state)
+        assert mock_dkb.call_count == 1
+        assert result["preference_packet"] == fake_packet
+
+        mock_dkb.reset_mock()
+        await synth_mod.hitl_checkpoint_node({**state, "hitl_round": 1})
+        mock_dkb.assert_not_called()

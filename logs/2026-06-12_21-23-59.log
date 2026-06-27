@@ -1,0 +1,4 @@
+2026-06-12 21:27:03 [INFO] ai_travel_agent.memory.mem0_store: Mem0 initialized (pgvector collection=mem0_memories)
+2026-06-12 21:27:43 [WARNING] ai_travel_agent.memory.mem0_store: recall: stale Mem0 connection, rebuilding: the connection is lost
+2026-06-12 21:27:43 [INFO] ai_travel_agent.memory.mem0_store: Mem0 initialized (pgvector collection=mem0_memories)
+2026-06-12 21:28:22 [WARNING] ai_travel_agent.memory.mem0_store: recall failed: the connection is lost

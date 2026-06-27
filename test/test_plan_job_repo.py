@@ -71,6 +71,29 @@ def test_mark_trip_resuming_causes_load_to_return_command():
     assert result.resume == pref
 
 
+def test_clear_preference_packet_makes_load_return_task_packet():
+    """Consume-once: after clear_preference_packet, load_trip_inputs returns the task_packet again."""
+    from langgraph.types import Command
+    from ai_travel_agent.db.plan_job_repo import (
+        clear_preference_packet, load_trip_inputs, mark_trip_resuming, store_trip_inputs,
+    )
+
+    trip_id = "test-repo-3"
+    task_packet = {"destination": "Hội An", "days": 2, "budget": "medium"}
+    pref = {"hotels": [], "activities": [], "attractions": [],
+            "general_notes": "", "action": "modify", "modification_request": "cheaper hotels"}
+
+    db = _make_test_db()
+    _insert_job(db, trip_id, destination="Hội An")
+    store_trip_inputs(db, trip_id=trip_id, task_packet=task_packet)
+    mark_trip_resuming(db, trip_id=trip_id, preference_packet=pref)
+    assert isinstance(load_trip_inputs(db, trip_id=trip_id), Command)
+
+    clear_preference_packet(db, trip_id=trip_id)
+    result = load_trip_inputs(db, trip_id=trip_id)
+    assert result == task_packet
+
+
 def test_load_trip_inputs_raises_for_unknown_trip():
     """load_trip_inputs raises ValueError if trip not found."""
     from ai_travel_agent.db.plan_job_repo import load_trip_inputs

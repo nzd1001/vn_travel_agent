@@ -34,19 +34,6 @@ def _embed(text_content: str) -> list[float] | None:
         return None
 
 
-def _group_resolved_by_category(positives: list[str], negatives: list[str]) -> dict[str, tuple[list, list]]:
-    """Group resolved tags by vocabulary category for readable prompt injection."""
-    from ai_travel_agent.api.preference_tags import PREFERENCE_TAGS
-    result: dict[str, tuple[list, list]] = {}
-    for cat, tags in PREFERENCE_TAGS.items():
-        tag_set = set(tags)
-        cat_likes = [t for t in positives if t in tag_set]
-        cat_avoids = [t for t in negatives if t in tag_set]
-        if cat_likes or cat_avoids:
-            result[cat] = (cat_likes, cat_avoids)
-    return result
-
-
 class UserMemoryStore:
     """
     Bundles all user-scoped memory operations:
@@ -67,23 +54,15 @@ class UserMemoryStore:
         if not user:
             return {}
 
-        preferences = dict(user.preferences_json or {})
         past_trips = self._get_recent_trips(db, user_id, limit=5)
-        place_history = self._get_place_history(db, user_id, limit=50)
-
-        from ai_travel_agent.db.user_repo import get_inferred_profile
-        inferred_profile = get_inferred_profile(db, user_id=user_id)
 
         return {
             "name": user.name or "",
-            "preferences": preferences,
             "past_trips": past_trips,
-            "place_history": place_history,
-            "inferred_profile": inferred_profile,
         }
 
     def format_context_for_prompt(self, context: dict) -> str | None:
-        """Build enriched user profile string injected into chat system prompt."""
+        """Build base user profile string (name + past trips). Learned preferences come from Mem0."""
         if not context:
             return None
 
@@ -91,47 +70,6 @@ class UserMemoryStore:
         name = context.get("name", "")
         if name:
             lines.append(f"User's name: {name}.")
-
-        inferred = context.get("inferred_profile", {})
-        resolved = inferred.get("resolved", {}) if inferred else {}
-
-        if resolved.get("positives") or resolved.get("negatives"):
-            # Use rich inferred profile
-            by_cat = _group_resolved_by_category(resolved["positives"], resolved["negatives"])
-            for cat, (likes, avoids) in by_cat.items():
-                parts = []
-                if likes:
-                    parts.append(f"prefers {', '.join(likes)}")
-                if avoids:
-                    parts.append(f"avoids {', '.join(avoids)}")
-                if parts:
-                    lines.append(f"{cat.capitalize()}: {'; '.join(parts)}.")
-            liked_ex = [f"{e['name']} ({e['destination']})" for e in resolved.get("exemplars_liked", [])[:2]]
-            disliked_ex = [f"{e['name']} ({e['destination']})" for e in resolved.get("exemplars_disliked", [])[:2]]
-            if liked_ex:
-                lines.append(f"Style refs — enjoyed: {', '.join(liked_ex)}.")
-            if disliked_ex:
-                lines.append(f"Strongly dislikes: {', '.join(disliked_ex)}.")
-        else:
-            # Fallback to flat prefs
-            prefs = context.get("preferences", {})
-            if prefs.get("travel_style"):
-                lines.append(f"Travel style: {prefs['travel_style']}.")
-            if prefs.get("interests"):
-                lines.append(f"Interests: {prefs['interests']}.")
-            if prefs.get("preferred_accommodation"):
-                lines.append(f"Prefers: {prefs['preferred_accommodation']} accommodation.")
-            if prefs.get("typical_budget_per_day"):
-                lines.append(f"Typical budget: {prefs['typical_budget_per_day']} per day.")
-            if prefs.get("special_preferences"):
-                lines.append(f"Special needs: {prefs['special_preferences']}.")
-            place_history = context.get("place_history", {})
-            if place_history.get("loved"):
-                loved = ", ".join(place_history["loved"][:5])
-                lines.append(f"Previously loved: {loved}.")
-            if place_history.get("rejected"):
-                rejected = ", ".join(place_history["rejected"][:5])
-                lines.append(f"Previously rejected: {rejected}.")
 
         past_trips = context.get("past_trips", [])
         if past_trips:
@@ -341,40 +279,3 @@ class UserMemoryStore:
             )
         if rows:
             db.commit()
-
-    def refresh_inferred_preferences(self, db: Session, user_id: str, new_trip_interactions: list[dict] | None = None, special_requests: str = "") -> None:
-        """
-        Rebuild inferred_profile for user after a new trip completes.
-        Uses delta-merge if prior behavioral exists; full extraction if first trip.
-        """
-        from ai_travel_agent.api.preferences import (
-            extract_initial_behavioral,
-            merge_behavioral,
-            reconcile_profile,
-        )
-        from ai_travel_agent.db.user_repo import get_inferred_profile, upsert_inferred_profile
-
-        current = get_inferred_profile(db, user_id=user_id)
-        interactions = new_trip_interactions or []
-
-        if not interactions:
-            return
-
-        current_behavioral = current.get("behavioral", {})
-        if not current_behavioral:
-            behavioral = extract_initial_behavioral(interactions)
-        else:
-            behavioral = merge_behavioral(current_behavioral, interactions, special_requests=special_requests)
-
-        if not behavioral:
-            return
-
-        stated = current.get("stated", {})
-        resolved = reconcile_profile(behavioral, stated)
-
-        profile = {
-            "behavioral": behavioral,
-            "stated": stated,
-            "resolved": resolved,
-        }
-        upsert_inferred_profile(db, user_id=user_id, profile=profile)

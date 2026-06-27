@@ -69,6 +69,19 @@
 .hitl-panel__cards::-webkit-scrollbar-track { background: transparent; }
 .hitl-panel__cards::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 4px; }
 
+/* Two-row variant for the merged "Things to do" panel (10-16 cards).
+   Cards size via flex-basis in the flex row; grid ignores flex, so the
+   column width must be pinned to the same 260px here. */
+.hitl-panel__cards--two-rows {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  grid-auto-columns: 260px;
+}
+.hitl-panel__cards--two-rows .hitl-card {
+  width: 260px;
+}
+
 .hitl-empty {
   color: var(--text-faint);
   font-size: 0.85rem;
@@ -384,7 +397,21 @@
   text-align: center;
 }
 
+.hitl-footer__actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
 .hitl-footer__confirm {
-  align-self: center;
   min-width: 220px;
+}
+
+.hitl-footer__modify {
+  min-width: 180px;
+}
+.hitl-footer__modify:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

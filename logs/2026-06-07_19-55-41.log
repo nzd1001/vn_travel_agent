@@ -1,0 +1,6 @@
+2026-06-07 19:55:52 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Than Coffee & Homestay' geocoded → (20.7910, 106.9949)
+2026-06-07 19:55:52 [INFO] ai_travel_agent.optimization: VRP Day_1: 0 attraction stops, return at 09:00
+2026-06-07 19:55:52 [INFO] ai_travel_agent.optimization: VRP Day_2: 1 attraction stops, return at 12:34
+2026-06-07 19:55:52 [INFO] ai_travel_agent.optimization: VRP Day_3: 2 attraction stops, return at 13:46
+2026-06-07 19:55:52 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 3 total attraction stops
+2026-06-07 19:56:03 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed

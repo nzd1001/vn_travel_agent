@@ -10,10 +10,10 @@ class Activity(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     cost: str = ""
-    travel: str = ""
     url: str = ""
     photo_url: Optional[str] = None
     google_maps_url: Optional[str] = None
+    transit_note: Optional[str] = None
 
 
 class Section(BaseModel):

@@ -1,6 +1,6 @@
 """Pydantic models for the Orchestrator layer."""
 
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel
 
 
@@ -18,6 +18,7 @@ class TaskPacket(BaseModel):
     language: str = "vi"
     origin_city: Optional[str] = None  # set only when traveler needs a flight
     transport: Optional[str] = None    # preferred transport mode: flight | car | bus | train | taxi | motorbike
+    trip_type: Optional[str] = None   # "full_days" | "days_nights"
 
 
 class HitlCard(BaseModel):
@@ -29,6 +30,7 @@ class HitlCard(BaseModel):
     price: Optional[str] = None
     rating: Optional[float] = None
     area: Optional[str] = None
+    address: Optional[str] = None  # full street address — used for hotel geocoding
     tags: list[str] = []
     duration_hours: Optional[float] = None
     season_note: Optional[str] = None
@@ -100,6 +102,8 @@ class PreferencePacket(BaseModel):
     activities: list[PreferenceEntry] = []
     attractions: list[PreferenceEntry] = []
     general_notes: str = ""
+    action: Literal["proceed", "modify"] = "proceed"
+    modification_request: str = ""  # change request text when action == "modify"
 
     def to_prompt_str(self) -> str:
         """Format for injection into crew task descriptions."""
@@ -148,13 +152,3 @@ class PreferencePacket(BaseModel):
             lines.append(f"General notes: {self.general_notes}")
 
         return "\n".join(lines)
-
-
-class OrchestrateStartRequest(BaseModel):
-    trip_id: str
-    task_packet: TaskPacket
-    session_id: Optional[str] = None
-
-
-class OrchestratePreferencesRequest(BaseModel):
-    preference_packet: PreferencePacket

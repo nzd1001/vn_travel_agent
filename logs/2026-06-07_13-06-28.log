@@ -1,0 +1,19 @@
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Anantara Hoi An' geocoded → (15.8801, 108.3380)
+2026-06-07 13:06:32 [INFO] ai_travel_agent.optimization: VRP Day_1: 2 attraction stops, return at 14:42
+2026-06-07 13:06:32 [INFO] ai_travel_agent.optimization: VRP Day_2: 2 attraction stops, return at 13:03
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 2 days, 4 total attraction stops
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.planners: restaurant structured extraction failed: 'AIMessage' object has no attribute 'meals' — skipping injection
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 1 days
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 1 days
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.researchers: structured extraction failed for HotelResearchResult: object MagicMock can't be used in 'await' expression
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 0 hotels
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.researchers: structured extraction failed for ActivityResearchResult: object MagicMock can't be used in 'await' expression
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 0 activities
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.researchers: structured extraction failed for AttractionResearchResult: object MagicMock can't be used in 'await' expression
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 0 attractions
+2026-06-07 13:06:32 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 1 hotels, 0 activities, 0 attractions
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.synthesizer: synthesizer attempt 1 failed: parse error
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.synthesizer: synthesizer attempt 2 failed: parse error
+2026-06-07 13:06:32 [WARNING] ai_travel_agent.graph.nodes.synthesizer: synthesizer attempt 3 failed: parse error
+2026-06-07 13:06:32 [ERROR] ai_travel_agent.graph.nodes.synthesizer: synthesizer failed 3 times — returning empty DiscoveryResult
+2026-06-07 13:06:32 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed

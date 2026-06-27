@@ -23,6 +23,8 @@ function HotelCard({ card, selected, note, onSelect, onNote }) {
           className="hitl-card__photo"
           src={card.photo_url}
           alt={card.name}
+          referrerPolicy="no-referrer"
+          loading="lazy"
           onError={e => { e.currentTarget.style.display = 'none'; }}
         />
       )}
@@ -83,6 +85,8 @@ function HitlCard({ card, selection, onReact, onNote }) {
           className="hitl-card__photo"
           src={card.photo_url}
           alt={card.name}
+          referrerPolicy="no-referrer"
+          loading="lazy"
           onError={e => { e.currentTarget.style.display = 'none'; }}
         />
       )}
@@ -178,7 +182,7 @@ function HotelPanel({ hotels, selectedId, hotelNotes, onSelect, onNote }) {
 
 // ── Activity / Attraction panel — multi-react ─────────────────────────────────
 
-function HitlPanel({ title, icon, cards, selections, onReact, onNote }) {
+function HitlPanel({ title, icon, cards, selections, onReact, onNote, twoRows = false }) {
   const selCount = cards.filter(c => selections[c.id]?.preference).length;
   return (
     <section className="hitl-panel">
@@ -187,7 +191,7 @@ function HitlPanel({ title, icon, cards, selections, onReact, onNote }) {
         <h3 className="hitl-panel__title">{title}</h3>
         <span className="hitl-panel__count">{selCount}/{cards.length} selected</span>
       </div>
-      <div className="hitl-panel__cards">
+      <div className={`hitl-panel__cards${twoRows ? ' hitl-panel__cards--two-rows' : ''}`}>
         {cards.length === 0
           ? <p className="hitl-empty">No options found — preferences will be open.</p>
           : cards.map(card => (
@@ -207,22 +211,47 @@ function HitlPanel({ title, icon, cards, selections, onReact, onNote }) {
 
 // ── Main checkpoint ───────────────────────────────────────────────────────────
 
-export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting }) {
+export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting, previousPreferences = null, modifyRoundsLeft = 3 }) {
   const { destination = '', hotels = [], activities = [], attractions = [] } = discoveryResult ?? {};
+  // Single merged "Things to do" category — attractions kept in the spread only for
+  // resilience with older discovery payloads (backend now always sends it empty).
+  const thingsToDo = useMemo(() => [...activities, ...attractions], [activities, attractions]);
 
-  const [selectedHotelId, setSelectedHotelId] = useState(null);
-  const [hotelNotes, setHotelNotes] = useState({});
+  // Card IDs shift between modification rounds — restore prior reactions by name match.
+  const prevByName = useMemo(() => {
+    const map = {};
+    [...(previousPreferences?.activities ?? []), ...(previousPreferences?.attractions ?? [])].forEach(e => {
+      map[e.name.trim().toLowerCase()] = { preference: e.preference, notes: e.notes ?? '' };
+    });
+    return map;
+  }, [previousPreferences]);
+
+  const [selectedHotelId, setSelectedHotelId] = useState(() => {
+    const prevHotel = previousPreferences?.hotels?.[0];
+    if (!prevHotel) return null;
+    const match = hotels.find(h => h.name.trim().toLowerCase() === prevHotel.name.trim().toLowerCase());
+    return match?.id ?? null;
+  });
+  const [hotelNotes, setHotelNotes] = useState(() => {
+    const prevHotel = previousPreferences?.hotels?.[0];
+    if (!prevHotel?.notes) return {};
+    const match = hotels.find(h => h.name.trim().toLowerCase() === prevHotel.name.trim().toLowerCase());
+    return match ? { [match.id]: prevHotel.notes } : {};
+  });
   const [generalNotes, setGeneralNotes] = useState('');
 
   const initialSelections = useMemo(() => {
     const init = {};
-    [...activities, ...attractions].forEach(card => {
-      if (card.is_must_have) {
+    thingsToDo.forEach(card => {
+      const prev = prevByName[card.name.trim().toLowerCase()];
+      if (prev?.preference) {
+        init[card.id] = { preference: prev.preference, notes: prev.notes };
+      } else if (card.is_must_have) {
         init[card.id] = { preference: 'must_have', notes: '' };
       }
     });
     return init;
-  }, [activities, attractions]);
+  }, [thingsToDo, prevByName]);
 
   const [selections, setSelections] = useState(initialSelections);
 
@@ -249,12 +278,11 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
     }));
   }, []);
 
-  const hotelMet    = hotels.length === 0 || selectedHotelId !== null;
-  const activityMet = activities.length === 0 || activities.some(c => selections[c.id]?.preference);
-  const attractMet  = attractions.length === 0 || attractions.some(c => selections[c.id]?.preference);
-  const canConfirm  = hotelMet && activityMet && attractMet && !isSubmitting;
+  const hotelMet  = hotels.length === 0 || selectedHotelId !== null;
+  const thingsMet = thingsToDo.length === 0 || thingsToDo.some(c => selections[c.id]?.preference);
+  const canConfirm = hotelMet && thingsMet && !isSubmitting;
 
-  const handleConfirm = () => {
+  const buildPacket = () => {
     const chosenHotel = hotels.find(h => h.id === selectedHotelId);
     const hotelEntries = chosenHotel
       ? [{ id: chosenHotel.id, name: chosenHotel.name, preference: 'must_have', notes: hotelNotes[chosenHotel.id] ?? '' }]
@@ -270,20 +298,41 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
           notes: selections[c.id]?.notes ?? '',
         }));
 
+    return {
+      hotels:      hotelEntries,
+      activities:  buildEntries(thingsToDo),
+      attractions: [],
+    };
+  };
+
+  const handleConfirm = () => {
     onSubmit({
-      hotels:        hotelEntries,
-      activities:    buildEntries(activities),
-      attractions:   buildEntries(attractions),
+      ...buildPacket(),
       general_notes: generalNotes,
+      action: 'proceed',
+      modification_request: '',
     });
   };
+
+  // Change-request text travels in modification_request, NOT general_notes,
+  // so it never leaks into the planner prompt later.
+  const handleRequestChanges = () => {
+    onSubmit({
+      ...buildPacket(),
+      general_notes: '',
+      action: 'modify',
+      modification_request: generalNotes.trim(),
+    });
+  };
+
+  const canRequestChanges = generalNotes.trim().length > 0 && !isSubmitting && modifyRoundsLeft > 0;
 
   return (
     <div className="hitl-checkpoint">
       <div className="hitl-checkpoint__hero">
         <h2 className="hitl-checkpoint__title">Your {destination} Options</h2>
         <p className="hitl-checkpoint__subtitle">
-          Pick your hotel, then react to activities and attractions.
+          Pick your hotel, then react to the things to do.
         </p>
       </div>
 
@@ -295,20 +344,13 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
         onNote={handleHotelNote}
       />
       <HitlPanel
-        title="Activities"
+        title="Things to do"
         icon="🎯"
-        cards={activities}
+        cards={thingsToDo}
         selections={selections}
         onReact={handleReact}
         onNote={handleNote}
-      />
-      <HitlPanel
-        title="Attractions"
-        icon="🗺️"
-        cards={attractions}
-        selections={selections}
-        onReact={handleReact}
-        onNote={handleNote}
+        twoRows
       />
 
       <div className="hitl-checkpoint__footer">
@@ -316,7 +358,7 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
           <label className="hitl-footer__notes-label">Anything else?</label>
           <textarea
             className="hitl-footer__notes-input"
-            placeholder="Dietary restrictions, travel pace, special requests…"
+            placeholder="Notes for the planner — or a change request, e.g. 'these hotels are too expensive, find cheaper ones'…"
             value={generalNotes}
             onChange={e => setGeneralNotes(e.target.value)}
             rows={2}
@@ -325,17 +367,30 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
 
         {!canConfirm && (
           <p className="hitl-footer__hint">
-            {!hotelMet ? 'Choose a hotel to continue.' : 'React to at least one activity and attraction.'}
+            {!hotelMet ? 'Choose a hotel to continue.' : 'React to at least one thing to do.'}
           </p>
         )}
+        {modifyRoundsLeft <= 0 && (
+          <p className="hitl-footer__hint">Change limit reached — confirm to continue.</p>
+        )}
 
-        <button
-          className="btn-primary btn-large hitl-footer__confirm"
-          onClick={handleConfirm}
-          disabled={!canConfirm}
-        >
-          {isSubmitting ? 'Starting deep research…' : 'Confirm & Plan →'}
-        </button>
+        <div className="hitl-footer__actions">
+          <button
+            className="btn-secondary btn-large hitl-footer__modify"
+            onClick={handleRequestChanges}
+            disabled={!canRequestChanges}
+            title={modifyRoundsLeft > 0 ? `${modifyRoundsLeft} change request(s) left` : 'Change limit reached'}
+          >
+            {isSubmitting ? 'Working…' : 'Request changes 🔁'}
+          </button>
+          <button
+            className="btn-primary btn-large hitl-footer__confirm"
+            onClick={handleConfirm}
+            disabled={!canConfirm}
+          >
+            {isSubmitting ? 'Starting deep research…' : 'Confirm & Plan →'}
+          </button>
+        </div>
       </div>
     </div>
   );

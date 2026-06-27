@@ -1,0 +1,35 @@
+2026-06-07 12:00:57 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Beach & Chill, must_have_places=1, dietary=none, pacing=moderate
+2026-06-07 12:00:59 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 12:01:02 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 12:01:04 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 12:01:08 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-07 12:01:10 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-07 12:01:14 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 3 tool calls processed
+2026-06-07 12:01:18 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 3 tool calls processed
+2026-06-07 12:01:23 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=flight, flights=5
+2026-06-07 12:01:31 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-07 12:01:49 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 6 activities
+2026-06-07 12:02:09 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 7 attractions
+2026-06-07 12:03:15 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 6 activities, 7 attractions
+2026-06-07 12:04:33 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Aqualune Residence Beachfront' geocoded → (12.2448, 109.1961)
+2026-06-07 12:04:33 [WARNING] ai_travel_agent.optimization: Day 1 arrival offset 725 min exceeds horizon 480 — clamping (no time for attractions Day 1)
+2026-06-07 12:04:34 [INFO] ai_travel_agent.optimization: VRP Day_1: 0 attraction stops, return at 17:00
+2026-06-07 12:04:34 [INFO] ai_travel_agent.optimization: VRP Day_2: 3 attraction stops, return at 15:34
+2026-06-07 12:04:34 [INFO] ai_travel_agent.optimization: VRP Day_3: 3 attraction stops, return at 15:15
+2026-06-07 12:04:34 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 6 total attraction stops
+2026-06-07 12:04:39 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node: 5 meals extracted
+2026-06-07 12:04:53 [WARNING] ai_travel_agent.graph.nodes.planners: restaurant injection: no insertion point for lunch day 1
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_1 at 17:05 (after 'Aqualune Residence Beachfront')
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_2 at 15:35 (after 'Vivu Nha Trang - Combo du lịch, Tour, Vinpearl')
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_3 at 13:15 (after 'Hòn Chồng')
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_3 at 16:25 (after 'Nem Nướng Đặng Văn Quyên')
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 3 days
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_1: 2 stops enriched
+2026-06-07 12:04:53 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 84 min >> haversine 14 min for Bãi Tranh Nha Trang — using haversine
+2026-06-07 12:04:53 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 89 min >> haversine 19 min for Vivu Nha Trang - Combo du lịch, Tour, Vinpearl — using haversine
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_2: 5 stops enriched
+2026-06-07 12:04:53 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_3: 6 stops enriched
+2026-06-07 12:05:36 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-07 12:05:36 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords_from_backbone: 0 activities got lat/lng (10 backbone entries)
+2026-06-07 12:05:48 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days

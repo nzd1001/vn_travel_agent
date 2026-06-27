@@ -463,6 +463,10 @@
   width: 100%;
   margin: 0 auto;
 }
+/* HITL phase needs room for the card grids — lift the chat cap */
+.chat-body--hitl:not(.chat-body--split) .chat-panel {
+  max-width: 1320px;
+}
 
 .messages-list {
   flex: 1;

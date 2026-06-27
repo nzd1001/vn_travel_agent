@@ -17,6 +17,7 @@ class HotelOutput(BaseModel):
     price: Optional[str] = Field(None, description="Nightly price with currency, e.g. '180 USD'")
     rating: Optional[float] = Field(None, ge=0, le=10)
     area: str = ""
+    address: str = Field("", description="Full street address — copy verbatim from Hotel Details tool 'Address:' line")
     description: str = ""
     url: Optional[str] = Field(None, description="Direct Booking.com URL")
 
@@ -24,10 +25,10 @@ class HotelResearchResult(BaseModel):
     hotels: list[HotelOutput] = Field(description="Top 3-5 hotels found")
 
 
-# ── Activity / Attraction researcher ─────────────────────────────────────────
+# ── Things-to-do researcher ───────────────────────────────────────────────────
 
 class PlaceOutput(BaseModel):
-    id: str = Field(description="Short unique ID, e.g. 'a1', 'a2' for activities or 't1' for attractions")
+    id: str = Field(description="Short unique ID: 'a1', 'a2', ...")
     name: str
     description: str = ""
     lat: Optional[float] = Field(None, description="GPS latitude — copy exact from tool output")
@@ -43,10 +44,9 @@ class PlaceOutput(BaseModel):
     is_must_have: bool = Field(False, description="True when this place was explicitly named by the user in their request")
 
 class ActivityResearchResult(BaseModel):
-    activities: list[PlaceOutput] = Field(description="5-8 activities (things to DO)")
-
-class AttractionResearchResult(BaseModel):
-    attractions: list[PlaceOutput] = Field(description="5-8 attractions (places to SEE)")
+    activities: list[PlaceOutput] = Field(
+        description="10-16 things to do — mix of places to see and experiences to do"
+    )
 
 
 # ── Transport researcher ──────────────────────────────────────────────────────

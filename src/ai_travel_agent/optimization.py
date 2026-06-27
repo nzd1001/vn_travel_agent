@@ -1,229 +1,221 @@
 """
-OR-Tools MIP solver for daily attraction scheduling.
+OR-Tools VRPTW solver for multi-day travel scheduling.
 
-Assigns attractions to (day, slot) pairs — Morning=0, Afternoon=1 — minimizing
-total routing cost per day: hotel→morning + morning↔afternoon + afternoon→hotel.
-This objective clusters geographically close attractions on the same day.
-EVENING_ONLY attractions are excluded from MIP and returned in evening_pool.
+Replaces the previous MIP slot-assignment approach with a time-windowed VRP
+that produces per-day ordered routes with exact arrival timestamps.
+One "vehicle" per trip day; depot = hotel (node 0).
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from ortools.linear_solver import pywraplp
 
 log = logging.getLogger(__name__)
 
-DAY = "Day"        # temples, museums, parks, beaches, historical sites — daytime only
-NIGHT = "Night"    # night markets, clubs, walking streets — evening pool
-ANYTIME = "Anytime"  # malls, lakes — flexible
-
-SLOT_MORNING = 0
-SLOT_AFTERNOON = 1
+BASELINE_HOUR = 9       # 09:00 AM = offset minute 0
+DAY_HORIZON_MINS = 480  # 09:00 + 480 min = 17:00 standard end
 
 
-def _normalize_restriction(label: str | None) -> str:
-    label = (label or "Day").strip().lower()
-    if label in ("night", "evening"):
-        return NIGHT
-    if label in ("anytime", "flexible", "morning/afternoon"):
-        return ANYTIME
-    # Day / Morning / Afternoon / anything else → daytime slot
-    return DAY
-
-
-def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+def _haversine_mins(lat1: float, lng1: float, lat2: float, lng2: float, speed_kmh: float = 30) -> int:
+    """Estimated travel time in minutes between two GPS points (urban speed)."""
     R = 6371.0
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    dlng = math.radians(lng2 - lng1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlng / 2) ** 2
+    km = R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return max(1, int(km / (speed_kmh / 60)))
 
 
-def optimize_daily_schedule(
-    num_days: int,
-    hotel_coords: tuple[float, float],
-    attractions: list[dict],
-) -> dict:
+def solve_travel_itinerary(agent_state: dict) -> dict:
     """
-    Assign attractions to day/slot slots via MIP, minimizing daily routing cost.
+    OR-Tools VRPTW solver. One vehicle per day, depot = hotel (node 0).
 
-    Objective: hotel→morning + morning↔afternoon + afternoon→hotel per day.
-    Nearby attractions cluster on the same day rather than scattering by
-    individual hotel-distance.
-
-    Args:
-        num_days: Number of trip days (D).
-        hotel_coords: (lat, lng) of the chosen hotel.
-        attractions: List of dicts with keys:
-            - name (str)
-            - lat (float)
-            - lng (float)
-            - time_restriction (str): Morning | Afternoon | Morning/Afternoon | Evening | Anytime
+    agent_state keys:
+        hotel_info          : {name, lat, lng}
+        raw_attractions     : list of {id, name, lat, lng, duration_mins,
+                              time_window_mins: (earliest_offset, latest_offset)
+                              from 09:00 baseline in minutes}
+        day_1_arrival       : {hour, minute, friction_buffer_mins}
+        final_day_departure : {hour, minute, friction_buffer_mins}
+        total_days          : int
 
     Returns:
         {
-            "schedule": {
-                "Day_1": {
-                    "Morning":   {attraction_name, coordinates, photo_url, ..., search_lunch_here: True},
-                    "Afternoon": {attraction_name, coordinates, photo_url, ..., search_lunch_here: False},
-                    "Evening":   {status, anchor_coordinates}
-                },
-                ...
-            },
-            "evening_pool": [{name, lat, lng, ...}]
+            "status"  : "SUCCESS" | "FAILED",
+            "backbone": {
+                "Day_1": [
+                    {"name": ..., "arrival_clock": "HH:MM", "duration_mins": N,
+                     "lat": ..., "lng": ..., "type": "depot"|"hotel_return"|None,
+                     "photo_url": ..., "google_maps_url": ..., ...},
+                    ...
+                ],
+                "Day_2": [...],
+            }
         }
-
-    Raises:
-        ValueError("insufficient_attractions") if even 1 slot per day cannot be filled.
     """
-    hotel_lat, hotel_lng = hotel_coords
+    from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
-    ilp_candidates: list[dict] = []
-    evening_pool: list[dict] = []
+    hotel = agent_state["hotel_info"]
+    attractions = agent_state["raw_attractions"]
+    day_1 = agent_state["day_1_arrival"]
+    final_day = agent_state["final_day_departure"]
+    num_days = int(agent_state["total_days"])
+
+    # Day 1 earliest start offset from 09:00 baseline
+    day1_offset = (day_1["hour"] * 60 + day_1["minute"]) - (BASELINE_HOUR * 60)
+    day1_start = max(0, day1_offset + day_1["friction_buffer_mins"])
+    if day1_start > DAY_HORIZON_MINS:
+        log.warning(
+            "Day 1 arrival offset %d min exceeds horizon %d — clamping (no time for attractions Day 1)",
+            day1_start, DAY_HORIZON_MINS,
+        )
+        day1_start = DAY_HORIZON_MINS
+
+    # Final day latest return offset from 09:00 baseline
+    final_offset = (final_day["hour"] * 60 + final_day["minute"]) - (BASELINE_HOUR * 60)
+    final_cutoff = max(60, final_offset - final_day["friction_buffer_mins"])
+
+    if not attractions:
+        return {"status": "FAILED", "error": "No attractions to schedule.", "backbone": {}}
+
+    # Node list: node 0 = hotel depot, nodes 1..N = attractions
+    nodes: list[dict] = [{
+        "name": hotel["name"],
+        "lat": hotel["lat"],
+        "lng": hotel["lng"],
+        "duration": 0,
+    }]
     for attr in attractions:
-        restriction = _normalize_restriction(attr.get("time_restriction"))
-        if restriction == NIGHT:
-            evening_pool.append(attr)
-        else:
-            ilp_candidates.append({**attr, "_restriction": restriction})
+        tw = attr.get("time_window_mins") or (0, DAY_HORIZON_MINS)
+        nodes.append({
+            "name": attr["name"],
+            "lat": attr["lat"],
+            "lng": attr["lng"],
+            "duration": int(attr.get("duration_mins", 120)),
+            "window": (max(0, int(tw[0])), min(DAY_HORIZON_MINS, int(tw[1]))),
+            "photo_url": attr.get("photo_url"),
+            "google_maps_url": attr.get("google_maps_url"),
+            "description": attr.get("description", ""),
+            "rating": attr.get("rating"),
+            "area": attr.get("area", ""),
+            "url": attr.get("url", ""),
+        })
+    num_nodes = len(nodes)
 
-    N = len(ilp_candidates)
-    D = num_days
-    slots_needed = D * 2
-
-    if N < math.ceil(D / 2):
-        raise ValueError("insufficient_attractions")
-
-    tier1_relaxed = N < slots_needed
-    if tier1_relaxed:
-        log.warning("Tier-1 relaxation: only %d attractions for %d slots — some will be FREE_TIME", N, slots_needed)
-
-    dist_to_hotel = [
-        _haversine_km(c["lat"], c["lng"], hotel_lat, hotel_lng)
-        for c in ilp_candidates
-    ]
-    dist_between = [
+    # Travel time matrix (haversine, minutes)
+    time_matrix = [
         [
-            _haversine_km(ilp_candidates[i]["lat"], ilp_candidates[i]["lng"],
-                          ilp_candidates[j]["lat"], ilp_candidates[j]["lng"])
-            for j in range(N)
+            0 if i == j
+            else _haversine_mins(nodes[i]["lat"], nodes[i]["lng"],
+                                 nodes[j]["lat"], nodes[j]["lng"])
+            for j in range(num_nodes)
         ]
-        for i in range(N)
+        for i in range(num_nodes)
     ]
 
-    solver = pywraplp.Solver.CreateSolver("SCIP")
-    if solver is None:
-        solver = pywraplp.Solver.CreateSolver("CBC")
-    if solver is None:
-        raise RuntimeError("No MIP solver available (SCIP/CBC).")
+    manager = pywrapcp.RoutingIndexManager(num_nodes, num_days, 0)
+    routing = pywrapcp.RoutingModel(manager)
 
-    # x[i][d][s] = 1 iff attraction i assigned to day d slot s
-    x = [
-        [[solver.IntVar(0, 1, f"x_{i}_{d}_{s}") for s in range(2)] for d in range(D)]
-        for i in range(N)
-    ]
-    # z[d][i][j] = 1 iff day d: morning=i, afternoon=j — linearizes morning↔afternoon distance
-    z = [
-        [[solver.IntVar(0, 1, f"z_{d}_{i}_{j}") for j in range(N)] for i in range(N)]
-        for d in range(D)
-    ]
+    def _transit(from_idx: int, to_idx: int) -> int:
+        fn = manager.IndexToNode(from_idx)
+        tn = manager.IndexToNode(to_idx)
+        return nodes[fn]["duration"] + time_matrix[fn][tn]
 
-    # C1: Each (day, slot) gets exactly 1 attraction (≤1 under Tier-1 relaxation)
-    for d in range(D):
-        for s in range(2):
-            ct = solver.Constraint(0 if tier1_relaxed else 1, 1, f"slot_{d}_{s}")
-            for i in range(N):
-                ct.SetCoefficient(x[i][d][s], 1)
+    transit_cb = routing.RegisterTransitCallback(_transit)
+    routing.SetArcCostEvaluatorOfAllVehicles(transit_cb)
 
-    # C2: Each attraction used at most once
-    for i in range(N):
-        ct = solver.Constraint(0, 1, f"unique_{i}")
-        for d in range(D):
-            for s in range(2):
-                ct.SetCoefficient(x[i][d][s], 1)
+    # Time dimension: allow 60-min wait, DAY_HORIZON_MINS max, don't fix start=0
+    routing.AddDimension(transit_cb, 60, DAY_HORIZON_MINS, False, "Time")
+    time_dim = routing.GetDimensionOrDie("Time")
 
-    # C3: z[d][i][j] = x[i][d][0] AND x[j][d][1]  (McCormick linearization)
-    for d in range(D):
-        for i in range(N):
-            for j in range(N):
-                if i == j:
-                    solver.Add(z[d][i][j] == 0)
-                    continue
-                solver.Add(z[d][i][j] <= x[i][d][SLOT_MORNING])
-                solver.Add(z[d][i][j] <= x[j][d][SLOT_AFTERNOON])
-                solver.Add(z[d][i][j] >= x[i][d][SLOT_MORNING] + x[j][d][SLOT_AFTERNOON] - 1)
+    # Attraction time windows (node 0 = hotel has no window constraint)
+    for node_idx in range(1, num_nodes):
+        idx = manager.NodeToIndex(node_idx)
+        tw = nodes[node_idx]["window"]
+        time_dim.CumulVar(idx).SetRange(tw[0], tw[1])
 
-    obj = solver.Objective()
+    # Day 1: delayed start due to arrival
+    if day1_start > 0:
+        time_dim.CumulVar(routing.Start(0)).SetRange(day1_start, DAY_HORIZON_MINS)
 
-    if tier1_relaxed:
-        # Maximize coverage first (BIG_M per assigned slot) then minimize travel
-        BIG_M = 10_000.0
-        for d in range(D):
-            for i in range(N):
-                obj.SetCoefficient(x[i][d][SLOT_MORNING],   BIG_M - dist_to_hotel[i])
-                obj.SetCoefficient(x[i][d][SLOT_AFTERNOON], BIG_M - dist_to_hotel[i])
-            for i in range(N):
-                for j in range(N):
-                    if i != j:
-                        obj.SetCoefficient(z[d][i][j], -dist_between[i][j])
-        obj.SetMaximization()
-    else:
-        # Minimize total routing: hotel→morning(i) + i↔j + afternoon(j)→hotel
-        for d in range(D):
-            for i in range(N):
-                obj.SetCoefficient(x[i][d][SLOT_MORNING],   dist_to_hotel[i])
-                obj.SetCoefficient(x[i][d][SLOT_AFTERNOON], dist_to_hotel[i])
-            for i in range(N):
-                for j in range(N):
-                    if i != j:
-                        obj.SetCoefficient(z[d][i][j], dist_between[i][j])
-        obj.SetMinimization()
+    # Final day: hard return cutoff
+    if final_cutoff < DAY_HORIZON_MINS:
+        time_dim.CumulVar(routing.End(num_days - 1)).SetRange(0, final_cutoff)
 
-    status = solver.Solve()
-    if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
-        raise ValueError("insufficient_attractions")
+    # Allow attractions to be dropped if infeasible (high penalty keeps most in)
+    PENALTY = 1_000_000
+    for node_idx in range(1, num_nodes):
+        routing.AddDisjunction([manager.NodeToIndex(node_idx)], PENALTY)
 
-    SLOT_NAMES = {SLOT_MORNING: "Morning", SLOT_AFTERNOON: "Afternoon"}
-    schedule: dict = {}
+    params = pywrapcp.DefaultRoutingSearchParameters()
+    params.first_solution_strategy = (
+        routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+    )
+    params.time_limit.seconds = 30
 
-    for d in range(D):
-        day_key = f"Day_{d + 1}"
-        day_entry: dict = {}
+    solution = routing.SolveWithParameters(params)
 
-        for s in range(2):
-            slot_name = SLOT_NAMES[s]
-            chosen = None
-            for i in range(N):
-                if x[i][d][s].solution_value() > 0.5:
-                    chosen = ilp_candidates[i]
-                    break
+    if not solution:
+        log.error("VRP solver returned no solution even with disjunctions — infeasible")
+        return {"status": "FAILED", "error": "Infeasible.", "backbone": {}}
 
-            if chosen is not None:
-                day_entry[slot_name] = {
-                    "attraction_name": chosen["name"],
-                    "coordinates": [chosen["lat"], chosen["lng"]],
-                    "photo_url": chosen.get("photo_url"),
-                    "google_maps_url": chosen.get("google_maps_url"),
-                    "description": chosen.get("description", ""),
-                    "rating": chosen.get("rating"),
-                    "area": chosen.get("area", ""),
-                    "url": chosen.get("url", ""),
-                    "search_lunch_here": s == SLOT_MORNING,
-                }
+    def _offset_to_clock(offset_mins: int) -> str:
+        total = offset_mins + BASELINE_HOUR * 60
+        h, m = divmod(total, 60)
+        return f"{h:02d}:{m:02d}"
+
+    backbone: dict[str, list] = {}
+    dropped: list[str] = []
+
+    for day_id in range(num_days):
+        stops: list[dict] = []
+        idx = routing.Start(day_id)
+
+        while not routing.IsEnd(idx):
+            node_idx = manager.IndexToNode(idx)
+            arr_offset = solution.Min(time_dim.CumulVar(idx))
+            node = nodes[node_idx]
+            stop: dict = {
+                "name": node["name"],
+                "arrival_clock": _offset_to_clock(arr_offset),
+                "duration_mins": node.get("duration", 0),
+                "lat": node["lat"],
+                "lng": node["lng"],
+            }
+            if node_idx == 0:
+                stop["type"] = "depot"
             else:
-                day_entry[slot_name] = {
-                    "status": "FREE_TIME",
-                    "anchor_coordinates": [hotel_lat, hotel_lng],
-                    "search_lunch_here": s == SLOT_MORNING,
-                }
+                for k in ("photo_url", "google_maps_url", "description", "rating", "area", "url"):
+                    stop[k] = node.get(k)
+            stops.append(stop)
+            idx = solution.Value(routing.NextVar(idx))
 
-        day_entry["Evening"] = {
-            "status": "DYNAMIC_NIGHT_SLOT",
-            "anchor_coordinates": [hotel_lat, hotel_lng],
-        }
-        schedule[day_key] = day_entry
+        # Hotel return stop
+        end_offset = solution.Min(time_dim.CumulVar(idx))
+        stops.append({
+            "name": hotel["name"],
+            "arrival_clock": _offset_to_clock(end_offset),
+            "duration_mins": 0,
+            "lat": hotel["lat"],
+            "lng": hotel["lng"],
+            "type": "hotel_return",
+        })
+        backbone[f"Day_{day_id + 1}"] = stops
+        attraction_count = len(stops) - 2  # exclude depot + hotel_return
+        log.info("VRP Day_%d: %d attraction stops, return at %s",
+                 day_id + 1, attraction_count, stops[-1]["arrival_clock"])
 
-    return {"schedule": schedule, "evening_pool": evening_pool}
+    # Log any dropped attractions
+    for node_idx in range(1, num_nodes):
+        try:
+            idx = manager.NodeToIndex(node_idx)
+            if solution.Value(routing.ActiveVar(idx)) == 0:
+                dropped.append(nodes[node_idx]["name"])
+        except Exception:
+            pass
+    if dropped:
+        log.warning("VRP: %d attractions not scheduled (dropped): %s", len(dropped), dropped)
+
+    return {"status": "SUCCESS", "backbone": backbone}

@@ -202,6 +202,7 @@
   color: var(--text-faint);
 }
 .itin-meta-item .meta-icon { font-size: 0.8rem; }
+.itin-meta-item--transit { opacity: 0.65; font-style: italic; }
 
 .itin-cost-badge {
   display: inline-flex;
