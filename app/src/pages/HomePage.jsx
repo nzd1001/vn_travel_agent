@@ -1,16 +1,36 @@
 import { useNavigate } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { useTrips } from '../hooks/useTrips';
+import { useAuth } from '../hooks/useAuth';
 import TripCard from '../components/TripCard';
 
 export default function HomePage() {
   const navigate = useNavigate();
-  const { trips, deleteTrip } = useTrips();
+  const { isAuthenticated, user, logout } = useAuth();
+  const { trips, deleteTrip } = useTrips(user?.id ?? null);
 
-  const startNewTrip = () => navigate(`/chat/${uuidv4()}`);
+  const startNewTrip = () => {
+    if (!isAuthenticated) {
+      navigate('/login');
+    } else {
+      navigate(`/chat/${uuidv4()}`);
+    }
+  };
 
   return (
     <div className="home-page">
+      {/* User profile chip — top right */}
+      {isAuthenticated && user && (
+        <div className="home-user">
+          {user.avatar_url
+            ? <img className="home-user__avatar" src={user.avatar_url} alt={user.name} referrerPolicy="no-referrer" />
+            : <span className="home-user__initials">{user.name?.[0] ?? '?'}</span>
+          }
+          <span className="home-user__name">{user.name}</span>
+          <button className="home-user__logout btn-ghost" onClick={logout}>Sign out</button>
+        </div>
+      )}
+
       <div className="home-hero">
         <p className="home-eyebrow">AI Travel Companion</p>
         <h1>Hành <em>Trình</em></h1>
@@ -19,6 +39,14 @@ export default function HomePage() {
           <button className="btn-primary btn-large" onClick={startNewTrip}>
             Begin Your Journey →
           </button>
+          {!isAuthenticated && (
+            <p className="home-cta__signin">
+              <button className="home-cta__signin-link" onClick={() => navigate('/login')}>
+                Sign in
+              </button>
+              {' '}to save your trips & get personalised recommendations
+            </p>
+          )}
         </div>
       </div>
 

@@ -1,0 +1,27 @@
+2026-06-12 11:06:48 [INFO] ai_travel_agent.memory.mem0_store: Mem0 initialized (pgvector collection=mem0_memories)
+2026-06-12 11:10:22 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor: injected Mem0 profile (982 chars)
+2026-06-12 11:10:24 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Family & Fun, must_have_places=0, dietary=none, pacing=relaxed
+2026-06-12 11:10:26 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 11:10:26 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 11:10:27 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 11:10:32 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 11:10:36 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 3 tool calls processed
+2026-06-12 11:10:41 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-12 11:10:47 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 4 tool calls processed
+2026-06-12 11:10:54 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 3 tool calls processed
+2026-06-12 11:10:57 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=flight, flights=5
+2026-06-12 11:11:19 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 7 activities
+2026-06-12 11:11:22 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-12 11:11:33 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 8 attractions
+2026-06-12 11:12:07 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 7 activities, 8 attractions
+2026-06-12 11:12:17 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=0)
+2026-06-12 11:13:48 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=0)
+2026-06-12 11:13:50 [INFO] ai_travel_agent.graph.nodes.hitl_modification: hitl_modification_router: round=1 targets=['hotel', 'attraction']
+2026-06-12 11:13:51 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 11:13:52 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 11:13:59 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-12 11:14:12 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 5 tool calls processed
+2026-06-12 11:14:40 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 8 attractions
+2026-06-12 11:14:44 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-12 11:15:17 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 7 activities, 8 attractions
+2026-06-12 11:15:27 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=1)

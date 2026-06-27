@@ -1,0 +1,35 @@
+2026-06-07 01:56:43 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Mixed, must_have_places=0, dietary=['vegetarian'], pacing=relaxed
+2026-06-07 01:56:45 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 01:56:45 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 01:56:54 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 4 tool calls processed
+2026-06-07 01:56:55 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-07 01:56:58 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 5 tool calls processed
+2026-06-07 01:57:12 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 2 tool calls processed
+2026-06-07 01:57:12 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=car, flights=0
+2026-06-07 01:57:19 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 4 tool calls processed
+2026-06-07 01:57:27 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 4 tool calls processed
+2026-06-07 01:57:30 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-07 01:57:56 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 5 attractions
+2026-06-07 01:58:02 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 8 activities
+2026-06-07 01:59:05 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 8 activities, 5 attractions
+2026-06-07 01:59:48 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Sen's Homestay - Motorbike Rental - Tours - Cao Bang City' geocoded → (22.6738, 106.2556)
+2026-06-07 01:59:48 [INFO] ai_travel_agent.optimization: VRP Day_1: 1 attraction stops, return at 16:19
+2026-06-07 01:59:48 [INFO] ai_travel_agent.optimization: VRP Day_2: 2 attraction stops, return at 15:39
+2026-06-07 01:59:48 [INFO] ai_travel_agent.optimization: VRP Day_3: 2 attraction stops, return at 15:41
+2026-06-07 01:59:48 [WARNING] ai_travel_agent.optimization: VRP: 1 attractions not scheduled (dropped): ['Đồi cỏ cháy ba quáng']
+2026-06-07 01:59:48 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 5 total attraction stops
+2026-06-07 01:59:56 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 3 tool calls processed
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node: 6 meals extracted
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_1 at 16:20 (after 'Cao Bang Adventure - Cao Bang Tour & Easy Rider')
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_1 at 14:12 (after 'Sen's Homestay - Motorbike Rental - Tours - Cao Bang City')
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_2 at 15:54 (after 'Hồ Bản Viết')
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_2 at 09:05 (after 'Sen's Homestay - Motorbike Rental - Tours - Cao Bang City')
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_3 at 09:05 (after 'Sen's Homestay - Motorbike Rental - Tours - Cao Bang City')
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_3 at 09:05 (after 'Sen's Homestay - Motorbike Rental - Tours - Cao Bang City')
+2026-06-07 02:00:15 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 3 days
+2026-06-07 02:00:16 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_1: 4 stops enriched
+2026-06-07 02:00:16 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_2: 5 stops enriched
+2026-06-07 02:00:16 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_3: 5 stops enriched
+2026-06-07 02:01:08 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-07 02:01:08 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords_from_backbone: 0 activities got lat/lng (10 backbone entries)
+2026-06-07 02:01:20 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days

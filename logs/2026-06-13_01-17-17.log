@@ -1,0 +1,74 @@
+2026-06-13 01:17:45 [INFO] ai_travel_agent.memory.mem0_store: Mem0 initialized (pgvector collection=mem0_memories)
+2026-06-13 01:18:50 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor: injected Mem0 profile (1002 chars)
+2026-06-13 01:18:54 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Mixed, must_have_places=0, dietary=none, pacing=moderate, budget_tier=upscale
+2026-06-13 01:18:56 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-13 01:18:59 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-13 01:19:00 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-13 01:19:03 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-13 01:19:11 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 6 tool calls processed
+2026-06-13 01:19:14 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 3 tool calls processed
+2026-06-13 01:19:14 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=car, flights=0
+2026-06-13 01:19:50 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-13 01:20:19 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 15 things to do
+2026-06-13 01:20:54 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 15 things to do
+2026-06-13 01:21:04 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=0)
+2026-06-13 01:22:46 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=0)
+2026-06-13 01:22:47 [INFO] ai_travel_agent.graph.nodes.planners: Hotel '2CE APARTMENT & HOTEL' geocoded via address → (20.8381, 106.6998)
+2026-06-13 01:22:51 [INFO] ai_travel_agent.optimization: VRP Day_1: 2 attraction stops, return at 15:29
+2026-06-13 01:22:51 [INFO] ai_travel_agent.optimization: VRP Day_2: 1 attraction stops, return at 11:10
+2026-06-13 01:22:51 [INFO] ai_travel_agent.optimization: VRP Day_3: 3 attraction stops, return at 15:12
+2026-06-13 01:22:51 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 6 total attraction stops
+2026-06-13 01:23:09 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 8 tool calls processed
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node: 6 meals extracted
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_1 at 11:44 (after 'Bãi biển Đồ Sơn (Do Son Beach)')
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_1 at 17:18 (after 'Đỉnh Ngự Lâm (Ngu Lam Peak)')
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_2 at 11:10 (after 'Đền Nghè')
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_2 at 11:10 (after 'Đền Nghè')
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_3 at 13:11 (after 'Bảo tàng Hải Phòng (Hai Phong Museum)')
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_3 at 16:36 (after 'Nhà hát Thành phố Hải Phòng (Hai Phong Opera House)')
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 3 days
+2026-06-13 01:23:30 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 212 min >> haversine 61 min for Đỉnh Ngự Lâm (Ngu Lam Peak) — using haversine
+2026-06-13 01:23:30 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 198 min >> haversine 78 min for Nhà hàng Ngói Đỏ — using haversine
+2026-06-13 01:23:30 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_1: 5 stops enriched
+2026-06-13 01:23:31 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_2: 4 stops enriched
+2026-06-13 01:23:31 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_3: 6 stops enriched
+2026-06-13 01:24:19 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-13 01:24:19 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords_from_backbone: 0 activities got lat/lng (13 backbone entries)
+2026-06-13 01:24:39 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days
+2026-06-13 01:53:12 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor: injected Mem0 profile (974 chars)
+2026-06-13 01:53:15 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Family & Fun, must_have_places=0, dietary=none, pacing=relaxed, budget_tier=upscale
+2026-06-13 01:53:17 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-13 01:53:20 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-13 01:53:22 [WARNING] ai_travel_agent.graph.nodes.utils: Tool 'Flight_Search' raised: Flights API HTTP 400: {"detail":"SEARCH_SEARCHFLIGHTS_NO_FLIGHTS_FOUND"}
+2026-06-13 01:53:22 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-13 01:53:28 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-13 01:53:40 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 5 tool calls processed
+2026-06-13 01:53:49 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 5 tool calls processed
+2026-06-13 01:53:49 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 1 tool calls processed
+2026-06-13 01:53:55 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=car, flights=0
+2026-06-13 01:54:17 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 5 hotels
+2026-06-13 01:54:35 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 13 things to do
+2026-06-13 01:55:01 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 5 hotels, 13 things to do
+2026-06-13 01:55:10 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=0)
+2026-06-13 01:56:04 [INFO] ai_travel_agent.graph.nodes.synthesizer: hitl_checkpoint: presenting cards (round=0)
+2026-06-13 01:56:04 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Bonjour Da Lat Hotel' geocoded via address → (20.9936, 105.7791)
+2026-06-13 01:56:04 [INFO] ai_travel_agent.optimization: VRP Day_1: 0 attraction stops, return at 09:00
+2026-06-13 01:56:04 [INFO] ai_travel_agent.optimization: VRP Day_2: 0 attraction stops, return at 09:00
+2026-06-13 01:56:04 [INFO] ai_travel_agent.optimization: VRP Day_3: 0 attraction stops, return at 09:00
+2026-06-13 01:56:04 [WARNING] ai_travel_agent.optimization: VRP: 8 attractions not scheduled (dropped): ['Quảng trường Lâm Viên (Lam Vien Square)', 'Khu Du Lịch Cáp Treo Đà Lạt (Da Lat Cable Car Station)', 'Khu du lịch Thác Datanla (Datanla Waterfall Tourist Area)', 'Làng hoa Vạn Thành - Khu du lịch VẠN HOA ĐÀ LẠT (Van Thanh Flower Village)', 'Vườn hoa thành phố Đà Lạt (Da Lat City Flower Garden)', 'Đường Hầm Điêu Khắc (The Sculpture Tunnel)', 'Khu du lịch Lá Phong (La Phong Tourist Area)', 'Thác Prenn (Prenn Waterfall)']
+2026-06-13 01:56:04 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 0 total attraction stops
+2026-06-13 01:56:17 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 5 tool calls processed
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node: 6 meals extracted
+2026-06-13 01:56:45 [WARNING] ai_travel_agent.graph.nodes.planners: restaurant injection: no insertion point for lunch day 1
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_1 at 50:52 (after 'Bonjour Da Lat Hotel')
+2026-06-13 01:56:45 [WARNING] ai_travel_agent.graph.nodes.planners: restaurant injection: no insertion point for lunch day 2
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_2 at 50:47 (after 'Bonjour Da Lat Hotel')
+2026-06-13 01:56:45 [WARNING] ai_travel_agent.graph.nodes.planners: restaurant injection: no insertion point for lunch day 3
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_3 at 50:52 (after 'Bonjour Da Lat Hotel')
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 3 days
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_1: 2 stops enriched
+2026-06-13 01:56:45 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_2: 2 stops enriched
+2026-06-13 01:56:46 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_3: 2 stops enriched
+2026-06-13 01:57:16 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-13 01:57:16 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords_from_backbone: 0 activities got lat/lng (4 backbone entries)
+2026-06-13 01:57:47 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days

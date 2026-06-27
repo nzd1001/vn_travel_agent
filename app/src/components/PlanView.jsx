@@ -1,8 +1,8 @@
-import ReactMarkdown from 'react-markdown';
+import ItineraryView from './ItineraryView';
 import MapView from './MapView';
-import { getDownloadUrl } from '../utils/api';
+import { getDownloadUrl, getPdfUrl } from '../utils/api';
 
-export default function PlanView({ itinerary, planStatus, tripId, destination, days }) {
+export default function PlanView({ itinerary, itineraryJson, planStatus, modifyStatus, tripId, destination, days }) {
   if (planStatus) {
     return (
       <div className="plan-view">
@@ -30,22 +30,36 @@ export default function PlanView({ itinerary, planStatus, tripId, destination, d
           <strong>{destination}</strong>
           {days && <span style={{ color: 'var(--text-muted)', fontStyle: 'normal', fontSize: '0.85rem', marginLeft: 8 }}>· {days} days</span>}
         </h2>
-        <a
-          href={getDownloadUrl(tripId)}
-          download="travel_package.zip"
-          className="btn-primary"
-          style={{ fontSize: '0.8rem', padding: '8px 18px' }}
-        >
-          ↓ Download
-        </a>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <a
+            href={getPdfUrl(tripId)}
+            download={`itinerary_${destination || 'trip'}.pdf`}
+            className="btn-primary"
+            style={{ fontSize: '0.8rem', padding: '8px 18px' }}
+          >
+            ↓ PDF
+          </a>
+          <a
+            href={getDownloadUrl(tripId)}
+            download="travel_package.zip"
+            className="btn-secondary"
+            style={{ fontSize: '0.8rem', padding: '8px 14px' }}
+          >
+            ↓ ZIP
+          </a>
+        </div>
       </div>
       <div className="plan-content">
-        <div className="plan-markdown">
-          <ReactMarkdown>{itinerary}</ReactMarkdown>
-        </div>
-        <div className="plan-map-panel">
+        <ItineraryView itinerary={itinerary} itineraryJson={itineraryJson} destination={destination} />
+        <div className="plan-map-panel" style={{ position: 'relative' }}>
           <h3>Locations</h3>
-          <MapView itinerary={itinerary} destination={destination} />
+          <MapView itineraryJson={itineraryJson} destination={destination} />
+          {modifyStatus && (
+            <div className="map-modify-overlay">
+              <span className="map-modify-spinner" />
+              <span>{modifyStatus}</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

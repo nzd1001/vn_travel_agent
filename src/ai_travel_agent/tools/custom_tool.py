@@ -28,6 +28,16 @@ class WeatherAssistantInput(BaseModel):
         if not isinstance(values, dict):
             return values
 
+        # LLM sometimes passes the field schema dict as the value instead of a string
+        # e.g. prompt={'description': 'What is the weather?', 'type': 'str'}
+        prompt_val = values.get("prompt")
+        if isinstance(prompt_val, dict):
+            for key in ("description", "query", "question", "input", "text", "value"):
+                candidate = prompt_val.get(key)
+                if isinstance(candidate, str) and candidate.strip():
+                    values["prompt"] = candidate.strip()
+                    return values
+
         if values.get("prompt"):
             return values
 

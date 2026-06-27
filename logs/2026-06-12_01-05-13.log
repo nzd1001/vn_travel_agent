@@ -1,0 +1,37 @@
+2026-06-12 01:06:20 [INFO] ai_travel_agent.memory.mem0_store: Mem0 initialized (pgvector collection=mem0_memories)
+2026-06-12 01:15:41 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Family & Fun, must_have_places=1, dietary=none, pacing=relaxed
+2026-06-12 01:15:42 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 01:15:46 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 01:15:51 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-12 01:15:57 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-12 01:16:02 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 3 tool calls processed
+2026-06-12 01:16:05 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-12 01:16:12 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 5 tool calls processed
+2026-06-12 01:16:24 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 5 tool calls processed
+2026-06-12 01:16:25 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=flight, flights=5
+2026-06-12 01:16:37 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 8 activities
+2026-06-12 01:16:44 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 8 attractions
+2026-06-12 01:16:45 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 5 hotels
+2026-06-12 01:17:26 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 5 hotels, 8 activities, 8 attractions
+2026-06-12 01:18:51 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'The Reverie Saigon Residential Suites' geocoded via address → (10.7739, 106.7050)
+2026-06-12 01:18:51 [WARNING] ai_travel_agent.optimization: Day 1 arrival offset 495 min exceeds horizon 480 — clamping (no time for attractions Day 1)
+2026-06-12 01:18:52 [INFO] ai_travel_agent.optimization: VRP Day_1: 0 attraction stops, return at 17:00
+2026-06-12 01:18:52 [INFO] ai_travel_agent.optimization: VRP Day_2: 3 attraction stops, return at 15:51
+2026-06-12 01:18:52 [INFO] ai_travel_agent.optimization: VRP Day_3: 3 attraction stops, return at 15:05
+2026-06-12 01:18:52 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 6 total attraction stops
+2026-06-12 01:18:55 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-12 01:19:05 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 3 tool calls processed
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node: 5 meals extracted
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_1 at 17:12 (after 'The Reverie Saigon Residential Suites')
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_2 at 11:15 (after 'Khu Vui chơi Trẻ em - Công viên Gia Định')
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_2 at 17:04 (after 'Công viên nước Con Nít Thủ Đức')
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: lunch on Day_3 at 13:07 (after 'Bảo tàng Chứng tích Chiến tranh')
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant injection: dinner on Day_3 at 16:17 (after 'Chợ Bến Thành')
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done: enriched backbone for 3 days
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_1: 2 stops enriched
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_2: 6 stops enriched
+2026-06-12 01:19:23 [WARNING] ai_travel_agent.graph.nodes.planners: travel_times_node: Goong 12 min >> haversine 5 min for Nhà Hàng Maison Mận-Đỏ — using haversine
+2026-06-12 01:19:23 [INFO] ai_travel_agent.graph.nodes.planners: travel_times_node Day_3: 6 stops enriched
+2026-06-12 01:20:33 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-12 01:20:33 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords_from_backbone: 0 activities got lat/lng (11 backbone entries)
+2026-06-12 01:20:56 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days

@@ -1,0 +1,15 @@
+2026-06-04 23:06:35 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Culture & Heritage, must_have_places=2, dietary=['vegetarian'], pacing=moderate
+2026-06-04 23:06:40 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-04 23:06:41 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-04 23:06:44 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-04 23:06:47 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 4 tool calls processed
+2026-06-04 23:06:56 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-04 23:06:58 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-04 23:07:01 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 2 tool calls processed
+2026-06-04 23:07:06 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 2 tool calls processed
+2026-06-04 23:07:10 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 3 tool calls processed
+2026-06-04 23:07:20 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=flight, flights=3
+2026-06-04 23:07:28 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-04 23:07:44 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 6 activities
+2026-06-04 23:07:50 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 7 attractions
+2026-06-04 23:08:14 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 2 activities, 2 attractions

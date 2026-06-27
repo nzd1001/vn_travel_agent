@@ -1,38 +1,39 @@
-const TRIPS_KEY = 'vn_travel_trips';
+const tripsKey  = (uid) => `vn_travel_trips_${uid ?? 'anon'}`;
+const convKey   = (uid, tripId) => `conv_${uid ?? 'anon'}_${tripId}`;
 
-export function getTrips() {
+export function getTrips(userId) {
   try {
-    return JSON.parse(localStorage.getItem(TRIPS_KEY) || '[]');
+    return JSON.parse(localStorage.getItem(tripsKey(userId)) || '[]');
   } catch {
     return [];
   }
 }
 
-export function saveTrip(trip) {
-  const trips = getTrips();
+export function saveTrip(userId, trip) {
+  const trips = getTrips(userId);
   const updated = [trip, ...trips.filter(t => t.id !== trip.id)];
-  localStorage.setItem(TRIPS_KEY, JSON.stringify(updated.slice(0, 50)));
+  localStorage.setItem(tripsKey(userId), JSON.stringify(updated.slice(0, 50)));
 }
 
-export function saveConversation(tripId, data) {
+export function saveConversation(userId, tripId, data) {
   try {
-    localStorage.setItem(`conv_${tripId}`, JSON.stringify(data));
+    localStorage.setItem(convKey(userId, tripId), JSON.stringify(data));
   } catch {
     // localStorage full — ignore
   }
 }
 
-export function getConversation(tripId) {
+export function getConversation(userId, tripId) {
   try {
-    const raw = localStorage.getItem(`conv_${tripId}`);
+    const raw = localStorage.getItem(convKey(userId, tripId));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export function deleteTrip(tripId) {
-  const trips = getTrips();
-  localStorage.setItem(TRIPS_KEY, JSON.stringify(trips.filter(t => t.id !== tripId)));
-  localStorage.removeItem(`conv_${tripId}`);
+export function deleteTrip(userId, tripId) {
+  const trips = getTrips(userId);
+  localStorage.setItem(tripsKey(userId), JSON.stringify(trips.filter(t => t.id !== tripId)));
+  localStorage.removeItem(convKey(userId, tripId));
 }

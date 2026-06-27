@@ -1,18 +1,18 @@
 import { useState, useCallback } from 'react';
 import { getTrips, saveTrip, deleteTrip as deleteTripStorage } from '../utils/storage';
 
-export function useTrips() {
-  const [trips, setTrips] = useState(() => getTrips());
+export function useTrips(userId) {
+  const [trips, setTrips] = useState(() => getTrips(userId));
 
   const addTrip = useCallback((trip) => {
-    saveTrip(trip);
-    setTrips(getTrips());
-  }, []);
+    saveTrip(userId, trip);
+    setTrips(getTrips(userId));
+  }, [userId]);
 
   const deleteTrip = useCallback((tripId) => {
-    deleteTripStorage(tripId);
-    setTrips(getTrips());
-  }, []);
+    deleteTripStorage(userId, tripId);
+    setTrips(getTrips(userId));
+  }, [userId]);
 
   return { trips, addTrip, deleteTrip };
 }

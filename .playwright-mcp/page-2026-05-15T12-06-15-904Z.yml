@@ -1,0 +1,15 @@
+- generic [ref=e3]:
+  - navigation [ref=e4]:
+    - button "← Home" [ref=e5] [cursor=pointer]
+  - generic [ref=e7]:
+    - generic [ref=e9]:
+      - generic "Hành Trình AI" [ref=e10]: ✦
+      - generic [ref=e11]:
+        - paragraph [ref=e12]:
+          - text: Xin chào! 👋 I'm
+          - strong [ref=e13]: Hành Trình AI
+          - text: ", your Vietnamese travel assistant. I'm excited to help you plan an amazing trip!"
+        - paragraph [ref=e14]: Where would you like to go? 🌍
+    - generic [ref=e15]:
+      - textbox "Message Hành Trình… (Enter to send, Shift+Enter for newline)" [ref=e16]
+      - button "↑" [disabled] [ref=e17]

@@ -1,28 +1,51 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getConversation } from '../utils/storage';
+import { useAuth } from '../hooks/useAuth';
 import { useChat } from '../hooks/useChat';
 import { useTrips } from '../hooks/useTrips';
 import ChatMessage from '../components/ChatMessage';
 import ChatInput from '../components/ChatInput';
 import PlanView from '../components/PlanView';
+import HITLCheckpoint from '../components/HITLCheckpoint';
+import ModifyCheckpoint from '../components/ModifyCheckpoint';
+
+const PHASE_STATUS = {
+  researching_r1:   { icon: '🔍', text: 'Discovering options…' },
+  planning:         { icon: '✈️',  text: 'Building your itinerary…' },
+  updating_options: { icon: '🔁', text: 'Updating options…' },
+};
+
+const MAX_HITL_ROUNDS = 3;
 
 export default function ChatPage() {
   const { tripId } = useParams();
-  const navigate = useNavigate();
-  const { addTrip, trips } = useTrips();
+  const navigate   = useNavigate();
+  const { user }   = useAuth();
+  const userId     = user?.id ?? null;
+  const { addTrip, trips } = useTrips(userId);
   const messagesEndRef = useRef(null);
 
-  const saved = getConversation(tripId);
-  const initialMessages  = saved?.messages?.length ? saved.messages : null;
-  const initialItinerary = saved?.itinerary ?? null;
-  const initialPhase     = saved?.phase ?? null;
+  const saved                  = getConversation(userId, tripId);
+  const initialMessages        = saved?.messages?.length ? saved.messages : null;
+  const initialItinerary       = saved?.itinerary ?? null;
+  const initialItJson          = saved?.itinerary_json ?? null;
+  const initialPhase           = saved?.phase ?? null;
+  const initialCheckpoint      = saved?.checkpointData ?? null;
+  const initialSessionId       = saved?.sessionId ?? null;
+  const initialOrchestratedId  = saved?.orchestratedTripId ?? null;
+  const initialHitlRound       = saved?.hitlRound ?? 0;
+  const initialLastPrefs       = saved?.lastPreferences ?? null;
 
   const {
-    messages, phase, tripInfo, itinerary,
+    messages, phase, tripInfo, itinerary, itineraryJson,
     isLoading, planStatus,
-    sendMessage, cancelConfirm, confirmPlanning,
-  } = useChat(tripId, initialMessages, initialItinerary, initialPhase);
+    isModifying, modifyStatus,
+    checkpointData, isSubmittingPrefs, hitlRound, lastPreferences,
+    modifyCheckpointData, isSubmittingModifyPick,
+    sendMessage, cancelConfirm, confirmPlanning, confirmPreferences,
+    confirmModifyOption, cancelModifyCheckpoint,
+  } = useChat(tripId, initialMessages, initialItinerary, initialItJson, initialPhase, userId, initialCheckpoint, initialSessionId, initialOrchestratedId, initialHitlRound, initialLastPrefs);
 
   const existingTrip = trips.find(t => t.id === tripId);
   const destination  = tripInfo?.destination ?? existingTrip?.destination;
@@ -36,13 +59,16 @@ export default function ChatPage() {
   useEffect(() => {
     if (phase === 'complete' && tripInfo && !savedTripRef.current) {
       savedTripRef.current = true;
-      addTrip({ id: tripId, destination: tripInfo.destination, days: tripInfo.days, createdAt: new Date().toISOString() });
+      addTrip({ id: tripId, destination: tripInfo.destination, days: tripInfo.days, originCity: tripInfo.origin_city ?? null, createdAt: new Date().toISOString() });
     }
   }, [phase, tripInfo, tripId, addTrip]);
 
-  /* Layout: split when planning or complete */
-  const isSplit = phase === 'planning' || phase === 'complete';
-  const canChat = phase === 'collecting' || phase === 'complete';
+  const isSplit  = phase === 'planning' || phase === 'complete';
+  const isHitl   = phase === 'hitl';
+  const isSearching = phase === 'researching_r1' || phase === 'planning' || phase === 'updating_options';
+  const canChat  = phase === 'collecting' || phase === 'complete';
+
+  const phaseInfo = PHASE_STATUS[phase] ?? null;
 
   return (
     <div className="chat-page">
@@ -56,22 +82,64 @@ export default function ChatPage() {
           </span>
         )}
         <span className="nav-spacer" />
-        {phase === 'planning' && <span className="planning-badge">Planning</span>}
+        {isSearching && phaseInfo && (
+          <span className="planning-badge">{phaseInfo.icon} {phaseInfo.text}</span>
+        )}
+        {phase === 'hitl' && (
+          <span className="planning-badge">🎯 Choose your preferences</span>
+        )}
       </nav>
 
-      {/* ── Body: single column → split panel ── */}
-      <div className={`chat-body${isSplit ? ' chat-body--split' : ''}`}>
+      {/* ── Body ── */}
+      <div className={`chat-body${isSplit ? ' chat-body--split' : ''}${isHitl ? ' chat-body--hitl' : ''}`}>
 
-        {/* Chat panel — always visible */}
+        {/* Chat panel */}
         <div className="chat-panel">
-          <div className="messages-list">
-            {messages.map((msg, i) => (
-              <ChatMessage key={i} message={msg} />
-            ))}
-            {isLoading && <ChatMessage message={{ role: 'assistant', content: '' }} isTyping />}
-            <div ref={messagesEndRef} />
-          </div>
+          {/* Messages — always shown (hidden behind HITL overlay) */}
+          {!isHitl && (
+            <div className="messages-list">
+              {messages.map((msg, i) => (
+                <ChatMessage key={i} message={msg} />
+              ))}
+              {isLoading && <ChatMessage message={{ role: 'assistant', content: '' }} isTyping />}
 
+              {/* Modification mini-checkpoint — inline in message stream */}
+              {modifyCheckpointData && (
+                <ModifyCheckpoint
+                  checkpointData={modifyCheckpointData}
+                  onConfirm={confirmModifyOption}
+                  onCancel={cancelModifyCheckpoint}
+                  isSubmitting={isSubmittingModifyPick}
+                />
+              )}
+
+              {/* Searching progress indicator */}
+              {isSearching && planStatus && (
+                <div className="status-indicator">
+                  <span className="status-indicator__dot" />
+                  {planStatus}
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+
+          {/* HITL checkpoint — replaces message list */}
+          {isHitl && (
+            <div className="messages-list" style={{ padding: 0 }}>
+              <HITLCheckpoint
+                key={hitlRound}
+                discoveryResult={checkpointData ?? {}}
+                onSubmit={confirmPreferences}
+                isSubmitting={isSubmittingPrefs}
+                previousPreferences={hitlRound > 0 ? lastPreferences : null}
+                modifyRoundsLeft={MAX_HITL_ROUNDS - hitlRound}
+              />
+            </div>
+          )}
+
+          {/* Confirm bar */}
           {phase === 'confirming' && (
             <div className="confirm-bar">
               <p>Ready to create your itinerary?</p>
@@ -82,7 +150,7 @@ export default function ChatPage() {
             </div>
           )}
 
-          {canChat && <ChatInput onSend={sendMessage} disabled={isLoading} />}
+          {canChat && <ChatInput onSend={sendMessage} disabled={isLoading || isModifying} />}
         </div>
 
         {/* Plan panel — slides in when isSplit */}
@@ -90,7 +158,9 @@ export default function ChatPage() {
           <div className="plan-panel">
             <PlanView
               itinerary={itinerary}
+              itineraryJson={itineraryJson}
               planStatus={phase === 'planning' ? planStatus : null}
+              modifyStatus={isModifying ? modifyStatus : null}
               tripId={tripId}
               destination={destination}
               days={days}

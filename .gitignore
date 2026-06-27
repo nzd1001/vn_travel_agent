@@ -6,6 +6,10 @@ __pycache__
 
 # Generated export files
 exports/
+
+# SQLite database
+data/
 *.ics
 .claude/
 docs/
+.agents/

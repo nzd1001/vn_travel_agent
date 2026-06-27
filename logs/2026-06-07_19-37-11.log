@@ -1,0 +1,17 @@
+2026-06-07 19:42:48 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Beach & Chill, must_have_places=1, dietary=none, pacing=relaxed
+2026-06-07 19:42:51 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 19:42:52 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-07 19:43:00 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 4 tool calls processed
+2026-06-07 19:43:09 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 5 tool calls processed
+2026-06-07 19:43:10 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=car, flights=0
+2026-06-07 19:43:12 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-07 19:43:21 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 5 tool calls processed
+2026-06-07 19:43:36 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 5 hotels
+2026-06-07 19:43:55 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 8 attractions
+2026-06-07 19:44:01 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 8 activities
+2026-06-07 19:45:19 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 5 hotels, 8 activities, 8 attractions
+2026-06-07 19:47:22 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'Than Coffee & Homestay' geocoded → (20.7910, 106.9949)
+2026-06-07 19:47:26 [INFO] ai_travel_agent.optimization: VRP Day_1: 0 attraction stops, return at 09:00
+2026-06-07 19:47:26 [INFO] ai_travel_agent.optimization: VRP Day_2: 1 attraction stops, return at 12:34
+2026-06-07 19:47:26 [INFO] ai_travel_agent.optimization: VRP Day_3: 2 attraction stops, return at 13:46
+2026-06-07 19:47:26 [INFO] ai_travel_agent.graph.nodes.planners: VRP backbone: 3 days, 3 total attraction stops

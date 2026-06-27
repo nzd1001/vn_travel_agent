@@ -175,26 +175,26 @@ class BookingSearchHotelsTool(BaseTool):
         timeout: int = 30,
     ) -> str:
         client = BookingApiClient()
-        data = client.get_json(
-            "v2/hotels/search",
-            {
-                "dest_id": dest_id,
-                "dest_type": dest_type,
-                "checkin_date": checkin_date,
-                "checkout_date": checkout_date,
-                "adults_number": adults_number,
-                "room_number": room_number,
-                "locale": locale,
-                "filter_by_currency": currency,
-                "order_by": order_by,
-                "units": units,
-                "children_number": children_number,
-                "children_ages": children_ages,
-                "categories_filter_ids": categories_filter_ids,
-                "page_number": page_number,
-            },
-            timeout=timeout,
-        )
+        params: dict = {
+            "dest_id": dest_id,
+            "dest_type": dest_type,
+            "checkin_date": checkin_date,
+            "checkout_date": checkout_date,
+            "adults_number": adults_number,
+            "room_number": room_number,
+            "locale": locale,
+            "filter_by_currency": currency,
+            "order_by": order_by,
+            "units": units,
+            "page_number": page_number,
+        }
+        if children_number and children_number >= 1:
+            params["children_number"] = children_number
+        if children_ages:
+            params["children_ages"] = children_ages
+        if categories_filter_ids:
+            params["categories_filter_ids"] = categories_filter_ids
+        data = client.get_json("v2/hotels/search", params, timeout=timeout)
 
         results = data.get("results", [])
         total = data.get("count", len(results))
@@ -262,14 +262,14 @@ class BookingHotelDetailsTool(BaseTool):
             timeout=timeout,
         )
 
-        breakfast = data.get("breakfast_review_score", {})
-        price_bd = data.get("composite_price_breakdown", {})
-        gross = price_bd.get("gross_amount", {})
+        breakfast = data.get("breakfast_review_score") or {}
+        price_bd = data.get("composite_price_breakdown") or {}
+        gross = price_bd.get("gross_amount") or {}
         price_val = gross.get("value", "N/A")
         price_cur = gross.get("currency", currency)
 
-        facilities_block = data.get("facilities_block", {})
-        facilities = [f.get("name", "") for f in facilities_block.get("facilities", [])[:10]]
+        facilities_block = data.get("facilities_block") or {}
+        facilities = [f.get("name", "") for f in (facilities_block.get("facilities") or [])[:10]]
 
         lines = [
             f"Hotel Details (ID: {hotel_id}):",

@@ -1,0 +1,4 @@
+2026-06-12 21:50:36 [WARNING] ai_travel_agent.memory.mem0_store: Mem0 init failed, personalization disabled: 1 validation error for MemoryConfig
+vector_store
+  Value error, Extra fields not allowed: keepalives_interval, keepalives, keepalives_idle, keepalives_count. Please input only the following fields: user, host, minconn, sslmode, maxconn, port, connection_pool, hnsw, embedding_model_dims, dbname, password, diskann, connection_string, collection_name [type=value_error, input_value={'collection_name': 'mem0..., 'keepalives_count': 5}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.11/v/value_error

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=bxtdcijeqkrikwmvshek"
+    },
+    "overleaf": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@mjyoo2/overleaf-mcp"],
+      "env": {
+        "OVERLEAF_PROJECT_ID": "6a24eb1f94bf244aa95ea321",
+        "OVERLEAF_GIT_TOKEN": "olp_9RlcCEd7mYQKL8r15rM6LiXWfMS5r71PRzJV"
+      }
+    }
+  }
+}

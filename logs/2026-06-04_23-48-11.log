@@ -1,0 +1,21 @@
+2026-06-04 23:51:15 [INFO] ai_travel_agent.graph.nodes.context_extractor: context_extractor done: vibe=Culture & Heritage, must_have_places=2, dietary=['vegetarian'], pacing=relaxed
+2026-06-04 23:51:18 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-04 23:51:19 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 1 tool calls processed
+2026-06-04 23:51:21 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-04 23:51:25 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 4 tool calls processed
+2026-06-04 23:51:26 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-04 23:51:32 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 2: 1 tool calls processed
+2026-06-04 23:51:37 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 3: 3 tool calls processed
+2026-06-04 23:51:47 [INFO] ai_travel_agent.graph.nodes.researchers: transport_researcher: mode=flight, flights=5
+2026-06-04 23:51:49 [INFO] ai_travel_agent.graph.nodes.researchers: hotel_researcher: 3 hotels
+2026-06-04 23:52:14 [INFO] ai_travel_agent.graph.nodes.researchers: activity_researcher: 7 activities
+2026-06-04 23:52:34 [INFO] ai_travel_agent.graph.nodes.researchers: attraction_researcher: 7 attractions
+2026-06-04 23:53:59 [INFO] ai_travel_agent.graph.nodes.synthesizer: synthesizer done: 3 hotels, 7 activities, 7 attractions
+2026-06-04 23:55:14 [INFO] ai_travel_agent.graph.nodes.planners: Hotel 'ENJOY HOME' geocoded → (16.0577, 108.2446)
+2026-06-04 23:55:16 [INFO] ai_travel_agent.graph.nodes.planners: OR-Tools ILP done: 3 days, 0 evening_pool items
+2026-06-04 23:55:22 [DEBUG] ai_travel_agent.graph.nodes.utils: react_loop iteration 1: 2 tool calls processed
+2026-06-04 23:55:38 [WARNING] ai_travel_agent.graph.nodes.planners: restaurant structured extraction failed: Error code: 400 - {'error': {'message': "Invalid schema for response_format 'RestaurantResearchResult': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Extra required key 'days' supplied.", 'type': 'invalid_request_error', 'param': 'response_format', 'code': None}} — using raw
+2026-06-04 23:55:38 [INFO] ai_travel_agent.graph.nodes.planners: restaurant_node done (2974 chars)
+2026-06-04 23:56:33 [INFO] ai_travel_agent.graph.nodes.planners: planner_node done: 3 days
+2026-06-04 23:56:33 [INFO] ai_travel_agent.graph.nodes.planners: _inject_coords: 0 activities got lat/lng (restaurants lookup: 0 entries)
+2026-06-04 23:56:49 [INFO] ai_travel_agent.graph.nodes.planners: finalize_node done: itinerary has 3 days

@@ -14,16 +14,29 @@ dependencies = [
     "markdown>=3.5.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
+    "sqlalchemy>=2.0.0",
+    "python-jose[cryptography]>=3.3.0",
+    "httpx>=0.27.0",
+    "bcrypt>=4.0.0",
     "langfuse>=3.0.0",
     "openlit>=1.0.0",
+    "fpdf2>=2.7.0",
+    "pdf2>=0.2.1",
+    "psycopg2-binary>=2.9.12",
+    "pgvector>=0.4.2",
+    "ortools>=9.10.0",
+    "langgraph>=0.3.0",
+    "langgraph-checkpoint-sqlite>=2.0.0",
+    "langgraph-checkpoint-postgres>=2.0.0",
+    "langsmith>=0.1.0",
+    "langchain-openai>=0.2.0",
+    "langchain-core>=0.3.0",
+    "mem0ai>=0.1.0",
+    "langchain-google-genai>=4.2.5",
+    "langchain-anthropic>=0.3.0",
 ]
 
 [project.scripts]
-ai_travel_agent = "ai_travel_agent.main:run"
-run_crew = "ai_travel_agent.main:run"
-train = "ai_travel_agent.main:train"
-replay = "ai_travel_agent.main:replay"
-test = "ai_travel_agent.main:test"
 run_api = "ai_travel_agent.api.server:main"
 
 [build-system]
@@ -35,5 +48,13 @@ type = "crew"
 
 [dependency-groups]
 dev = [
+    "matplotlib>=3.10.9",
+    "pandas>=2.3.3",
     "pytest>=9.0.3",
+    "pytest-asyncio>=0.24.0",
+    "scipy>=1.15.3",
+    "tabulate>=0.10.0",
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
