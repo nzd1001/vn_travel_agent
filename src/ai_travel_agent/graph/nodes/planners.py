@@ -173,6 +173,37 @@ def _parse_final_departure(state: TravelState) -> dict:
     return {"hour": 21, "minute": 0, "friction_buffer_mins": 0}
 
 
+def _solve_with_fallback(agent_state: dict) -> dict:
+    """Solve the OP-TW problem; on infeasibility, gracefully relax hard
+    must_have constraints and retry once.
+
+    A user can mark more attractions as `must_have` than physically fit in the
+    trip length (mandatory nodes carry NO disjunction, so the solver MUST
+    visit them — over-selection makes the problem infeasible). Rather than
+    crashing, retry with every candidate demoted to soft/optional. must_have
+    attractions already carry a large utility boost (poi_utility +60), so as
+    SOFT nodes they get the highest drop-penalty and are kept preferentially —
+    but now the solver CAN drop whichever ones don't physically fit.
+    """
+    result = solve_travel_itinerary(agent_state)
+    if result["status"] != "FAILED":
+        return result
+
+    raw_attractions = agent_state.get("raw_attractions") or []
+    had_mandatory = any(c.get("mandatory") for c in raw_attractions)
+    if not had_mandatory:
+        return result
+
+    log.warning(
+        "OP-TW: all-mandatory solve infeasible (%d mandatory candidates) — "
+        "demoting must_have constraints to soft and retrying.",
+        sum(1 for c in raw_attractions if c.get("mandatory")),
+    )
+    demoted_attractions = [{**c, "mandatory": False} for c in raw_attractions]
+    demoted_state = {**agent_state, "raw_attractions": demoted_attractions}
+    return solve_travel_itinerary(demoted_state)
+
+
 async def route_optimizer_node(state: TravelState) -> dict:
     """OP-TW: select + order + schedule the full discovery pool (HITL-shaped utility)
     plus in-solver meals, into per-day time-ordered routes."""
@@ -209,7 +240,7 @@ async def route_optimizer_node(state: TravelState) -> dict:
         "total_days": num_days,
     }
 
-    result = solve_travel_itinerary(agent_state)
+    result = _solve_with_fallback(agent_state)
     if result["status"] == "FAILED":
         raise ValueError("Optimizer could not build a feasible itinerary.")
 
