@@ -253,6 +253,178 @@ async def route_optimizer_node(state: TravelState) -> dict:
     }
 
 
+# ── ABLATION: LLM-ordering optimizer (drop-in replacement for route_optimizer) ──
+#
+# Identical contract to route_optimizer_node (same inputs, same return keys) but
+# an LLM performs the select+order+schedule job instead of the OP-TW solver.
+# Used by build_travel_graph(optimizer="llm") for the ablation benchmark condition.
+
+
+class _BackboneStop(BaseModel):
+    name: str
+    arrival_clock: str = ""          # "HH:MM"
+    duration_mins: int = 0
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    type: Optional[str] = None       # depot | hotel_return | lunch | dinner | null
+    cuisine: str = ""
+    photo_url: Optional[str] = None
+    google_maps_url: Optional[str] = None
+
+
+class _BackboneDay(BaseModel):
+    day: int
+    stops: list[_BackboneStop] = []
+
+
+class _LLMBackbone(BaseModel):
+    days: list[_BackboneDay] = []
+
+
+def _norm_name(s: str) -> str:
+    return str(s or "").strip().casefold()
+
+
+def _clock_str(d: dict) -> str:
+    h, m = divmod(int(d["hour"]) * 60 + int(d["minute"]), 60)
+    return f"{h:02d}:{m:02d}"
+
+
+def _build_llm_optimizer_task(
+    hotel: dict, attractions: list[dict], meals: dict, num_days: int,
+    arrival: dict, departure: dict, language: str,
+) -> str:
+    def _line(c: dict) -> str:
+        flag = " [MUST-HAVE]" if c.get("mandatory") else ""
+        rating = f", rating {c['rating']}" if c.get("rating") else ""
+        return (f"- {c['name']}{flag} (lat={c['lat']:.5f}, lng={c['lng']:.5f}, "
+                f"~{c.get('duration_mins', 120)} min{rating})")
+
+    attr_lines = "\n".join(_line(c) for c in attractions)
+    lunch_lines = "\n".join(
+        f"- {c['name']} (lat={c['lat']:.5f}, lng={c['lng']:.5f})" for c in meals.get("lunch", [])
+    ) or "(none)"
+    dinner_lines = "\n".join(
+        f"- {c['name']} (lat={c['lat']:.5f}, lng={c['lng']:.5f})" for c in meals.get("dinner", [])
+    ) or "(none)"
+
+    return (
+        f"Build an optimal {num_days}-day itinerary backbone for a trip based at this hotel:\n"
+        f"  {hotel['name']} (lat={hotel['lat']:.5f}, lng={hotel['lng']:.5f})\n\n"
+        f"CANDIDATE ATTRACTIONS (select a subset that fits the time budget):\n{attr_lines}\n\n"
+        f"LUNCH RESTAURANT CANDIDATES (pick at most one per day):\n{lunch_lines}\n\n"
+        f"DINNER RESTAURANT CANDIDATES (pick at most one per day):\n{dinner_lines}\n\n"
+        "RULES:\n"
+        f"- Each day starts and ends at the hotel: first stop type='depot' at the day's start, "
+        f"last stop type='hotel_return'.\n"
+        f"- Day 1 cannot start before {_clock_str(arrival)} (arrival). The daily horizon is 09:00–21:00.\n"
+        f"- Final day must return to the hotel by {_clock_str(departure)}.\n"
+        "- Include EVERY [MUST-HAVE] attraction. Add other high-value attractions that fit.\n"
+        "- Schedule exactly ONE lunch (type='lunch', arrival 11:00–13:30) and ONE dinner "
+        "(type='dinner', arrival 18:00–20:30) per day, chosen from the candidates above.\n"
+        "- Order stops to minimize travel; respect realistic travel + visit durations so each "
+        "arrival_clock is physically reachable from the previous stop.\n"
+        "- Copy each stop's name and lat/lng VERBATIM from the candidates (or the hotel). Do not invent places.\n"
+        f"- Output a backbone: per day, an ordered list of stops with arrival_clock 'HH:MM', "
+        f"duration_mins, lat, lng, and type. Language for any text: {language}."
+    )
+
+
+def _llm_plan_to_backbone(
+    plan: _LLMBackbone, hotel: dict, attractions: list[dict],
+) -> tuple[dict, dict]:
+    """Convert the LLM's structured plan into the solver-shaped backbone + post-hoc
+    diagnostics (selected / dropped / total_utility / meals_selected), scoring with
+    the SAME utility the solver used."""
+    util_by_name = {_norm_name(c["name"]): float(c.get("utility", 0.0)) for c in attractions}
+    coord_by_name = {_norm_name(c["name"]): (c["lat"], c["lng"]) for c in attractions}
+    coord_by_name[_norm_name(hotel["name"])] = (hotel["lat"], hotel["lng"])
+
+    backbone: dict[str, list] = {}
+    selected_names: list[str] = []
+    meals_selected = 0
+
+    for day in sorted(plan.days, key=lambda d: d.day):
+        stops_out: list[dict] = []
+        for s in day.stops:
+            lat, lng = s.lat, s.lng
+            if lat is None or lng is None:  # restore coords the LLM was given
+                lat, lng = coord_by_name.get(_norm_name(s.name), (None, None))
+            stop = {
+                "name": s.name, "arrival_clock": s.arrival_clock,
+                "duration_mins": int(s.duration_mins or 0), "lat": lat, "lng": lng,
+            }
+            if s.type:
+                stop["type"] = s.type
+            if s.cuisine:
+                stop["cuisine"] = s.cuisine
+            if s.photo_url:
+                stop["photo_url"] = s.photo_url
+            if s.google_maps_url:
+                stop["google_maps_url"] = s.google_maps_url
+            stops_out.append(stop)
+            if s.type in ("lunch", "dinner"):
+                meals_selected += 1
+            elif s.type not in ("depot", "hotel_return"):
+                selected_names.append(s.name)
+        backbone[f"Day_{day.day}"] = stops_out
+
+    selected_norm = {_norm_name(n) for n in selected_names}
+    total_utility = sum(util_by_name.get(_norm_name(n), 0.0) for n in selected_names)
+    dropped = [c["name"] for c in attractions if _norm_name(c["name"]) not in selected_norm]
+
+    diagnostics = {
+        "selected": selected_names,
+        "dropped": dropped,
+        "total_utility": round(total_utility, 2),
+        "meals_selected": meals_selected,
+    }
+    return backbone, diagnostics
+
+
+async def llm_route_optimizer_node(state: TravelState) -> dict:
+    """ABLATION node: an LLM selects + orders + schedules the same candidate pool the
+    OP-TW solver receives, producing the same `route_backbone` shape. Isolates the
+    optimizer's contribution (everything else in the pipeline is unchanged)."""
+    all_cards = _build_optw_candidates(state)
+    num_days = state["task_packet"]["days"]
+
+    vrp_candidates: list[dict] = []
+    evening_pool: list[dict] = []
+    for card in all_cards:
+        restriction = (card.get("time_restriction") or "Day").strip().lower()
+        (evening_pool if restriction in ("night", "evening") else vrp_candidates).append(card)
+
+    if not vrp_candidates:
+        raise ValueError("No attractions available to plan. Please select more activities.")
+
+    hotel = {"name": state["hotel_name"], "lat": state["hotel_lat"], "lng": state["hotel_lng"]}
+    meals = state.get("meal_candidates") or {"lunch": [], "dinner": []}
+    task = _build_llm_optimizer_task(
+        hotel, vrp_candidates, meals, num_days,
+        _parse_day1_arrival(state), _parse_final_departure(state),
+        state["task_packet"].get("language", "vi"),
+    )
+
+    llm = ChatOpenAI(model=get_agent_model("itinerary_planner")).with_structured_output(_LLMBackbone)
+    plan: _LLMBackbone = await llm.ainvoke([
+        SystemMessage(content=(
+            "You are a travel-itinerary optimizer. Select, order, and time-schedule stops "
+            "to maximize value within the daily time budgets and constraints. Output only the backbone."
+        )),
+        HumanMessage(content=task),
+    ])
+
+    backbone, diagnostics = _llm_plan_to_backbone(plan, hotel, vrp_candidates)
+    log.info("LLM-ordering ablation: %d days, utility=%.1f, dropped=%d",
+             num_days, diagnostics["total_utility"], len(diagnostics["dropped"]))
+    return {
+        "route_backbone": backbone,
+        "evening_pool": evening_pool,
+        "optw_diagnostics": diagnostics,
+    }
+
+
 # ── Restaurant node ────────────────────────────────────────────────────────────
 
 def _fmt_list(items: list) -> str:
