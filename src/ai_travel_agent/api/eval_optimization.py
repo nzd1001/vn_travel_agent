@@ -191,3 +191,26 @@ def constraint_satisfaction(backbone: dict, trip_type: str = "full_days") -> flo
                 ok = False
         valid += int(ok)
     return valid / n
+
+
+def travel_efficiency(backbone: dict) -> float:
+    """Transit share: fraction of productive time spent travelling rather than
+    visiting, over the whole itinerary.
+
+        transit_share = total_travel / (total_travel + total_dwell)
+
+    Travel between consecutive stops is the haversine estimate at 30 km/h (the same
+    yardstick for every condition). Dwell is the sum of stop durations. Lower is
+    better — a compact route spends less of the day in transit; a zig-zag route
+    spends more. Scale-free (independent of trip length / number of stops).
+    Returns 0.0 for a degenerate backbone (no measurable time)."""
+    total_travel = 0.0
+    total_dwell = 0.0
+    for _, _, stops in _day_stops(backbone):
+        for prev, curr in zip(stops, stops[1:]):
+            if _has_coords(prev) and _has_coords(curr):
+                total_travel += _haversine_mins(prev["lat"], prev["lng"], curr["lat"], curr["lng"])
+        for s in stops:
+            total_dwell += int(s.get("duration_mins", 0) or 0)
+    denom = total_travel + total_dwell
+    return (total_travel / denom) if denom > 0 else 0.0

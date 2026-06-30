@@ -109,3 +109,38 @@ def test_constraint_satisfaction_one_bad_day():
 
 def test_constraint_satisfaction_empty():
     assert eo.constraint_satisfaction({}, "full_days") == 0.0
+
+
+# ── travel efficiency (transit share) ─────────────────────────────────────────
+
+def test_travel_efficiency_simple_day():
+    # depot→A: ~5 km (~12 min), A dwell 90; A→hotel: ~5 km (~12 min)
+    bb = {"Day_1": [
+        _stop("H", "09:00", dur=0, lat=16.06, lng=108.22, type="depot"),
+        _stop("A", "09:15", dur=90, lat=16.10, lng=108.24),
+        _stop("H", "11:00", dur=0, lat=16.06, lng=108.22, type="hotel_return"),
+    ]}
+    share = eo.travel_efficiency(bb)
+    # two legs of ~12 min travel each (~24) vs 90 dwell → ~24/114 ≈ 0.21
+    assert 0.15 < share < 0.30
+
+
+def test_travel_efficiency_compact_beats_zigzag():
+    compact = {"Day_1": [
+        _stop("H", "09:00", dur=0, lat=16.06, lng=108.22, type="depot"),
+        _stop("A", "09:10", dur=90, lat=16.07, lng=108.23),
+        _stop("B", "11:00", dur=90, lat=16.08, lng=108.24),
+        _stop("H", "12:30", dur=0, lat=16.06, lng=108.22, type="hotel_return"),
+    ]}
+    zigzag = {"Day_1": [
+        _stop("H", "09:00", dur=0, lat=16.06, lng=108.22, type="depot"),
+        _stop("B", "09:40", dur=90, lat=16.08, lng=108.24),
+        _stop("A", "11:40", dur=90, lat=16.07, lng=108.23),  # backtrack toward depot then out
+        _stop("FAR", "13:30", dur=90, lat=16.30, lng=108.50),  # long detour
+        _stop("H", "15:30", dur=0, lat=16.06, lng=108.22, type="hotel_return"),
+    ]}
+    assert eo.travel_efficiency(compact) < eo.travel_efficiency(zigzag)
+
+
+def test_travel_efficiency_empty():
+    assert eo.travel_efficiency({}) == 0.0

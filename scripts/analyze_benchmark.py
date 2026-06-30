@@ -30,6 +30,7 @@ METRICS = {
     "interest_fit": ("Judge: interest fit", True),
     "total_utility": ("Collected utility", True),
     "constraint_satisfaction": ("Constraint satisfaction", True),
+    "travel_efficiency": ("Travel efficiency (transit share)", False),
     "pref_adherence": ("Preference adherence", True),
     "grounding_rate": ("Place verification rate", True),
     "coord_err_km": ("Median coord error (km)", False),
@@ -46,7 +47,7 @@ METRICS = {
 }
 
 FIG_FAMILIES = {
-    "optimizer": ["total_utility", "constraint_satisfaction", "pref_adherence"],
+    "optimizer": ["constraint_satisfaction", "travel_efficiency", "pref_adherence"],
     "judge": ["authenticity", "diversity", "interest_fit", "overall_judge"],
     "grounding": ["grounding_rate", "travel_realism_pct"],
     "structural": ["coverage", "completeness"],

@@ -19,6 +19,7 @@ from ai_travel_agent.api.eval_optimization import (
     compute_optimization_metrics,
     constraint_satisfaction,
     preference_adherence,
+    travel_efficiency,
 )
 from ai_travel_agent.graph.graphs import build_travel_graph
 from ai_travel_agent.graph.nodes import synthesizer as synth_mod
@@ -216,7 +217,7 @@ FIELDNAMES = [
     "coverage", "density", "completeness", "avg_travel_min", "avg_travel_km",
     "grounding_rate", "coord_err_km", "travel_realism_pct", "n_places_checked",
     "total_tokens", "est_cost_usd", "tool_calls",
-    "total_utility", "constraint_satisfaction", "pref_adherence", "tw_violation_rate", "n_meals",
+    "total_utility", "constraint_satisfaction", "travel_efficiency", "pref_adherence", "tw_violation_rate", "n_meals",
     "authenticity", "diversity", "interest_fit", "overall_judge", "rationale", "judge_model",
 ]
 
@@ -295,6 +296,7 @@ def _row(tc, condition, run_idx, status, latency, disc=None, structural=None,
         row.update({
             "total_utility": optw.get("total_utility", 0),
             "constraint_satisfaction": optw.get("constraint_satisfaction", 0),
+            "travel_efficiency": optw.get("travel_efficiency", 0),
             "pref_adherence": optw.get("pref_adherence", 0),
             "tw_violation_rate": optw.get("tw_violation_rate", 0),
             "n_meals": optw.get("n_meals", 0),
@@ -369,6 +371,7 @@ async def main():
                         optw_metrics["constraint_satisfaction"] = constraint_satisfaction(
                             backbone, tc.get("trip_type") or "full_days"
                         )
+                        optw_metrics["travel_efficiency"] = travel_efficiency(backbone)
                         kwargs["optw"] = optw_metrics
 
                     writer.writerow(_row(tc, cond_name, run_idx, "ok", lat, **kwargs))
