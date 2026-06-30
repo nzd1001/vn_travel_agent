@@ -156,43 +156,59 @@ Utility is **deterministic** — computed by pure functions over a place's metad
 with no LLM call — so the objective is reproducible and inspectable
 (`optimization/utility.py`).
 
-### 3.1 Attraction utility
+### 3.1 Where personalization happens
 
-For an attraction card $c$, traveler interests $I$, and the traveler's
-human-in-the-loop (HITL) reaction $r \in \{\text{must\_have}, \text{interested}, \varnothing\}$:
+It is important to be precise about *where* the traveller's preferences enter the
+system, because the utility function is **not** where free-text interests are
+applied. Personalization is two-stage and occurs *before* the prize is scored:
+
+1. **Retrieval (research stage).** The researcher agents search for candidate
+   places using the traveller's interests, travel vibe, explicitly named
+   must-have places, and learned cross-trip profile (these fields are injected
+   directly into the researcher prompts). The candidate pool is therefore already
+   shaped to the traveller's interests.
+2. **Selection (human-in-the-loop).** At the HITL checkpoint the traveller marks
+   each shown place as *must-have*, *interested*, or *rejected*. These verdicts
+   feed the utility and the hard constraints (below).
+
+Consequently the utility function only needs to express **generic quality** plus
+the **user's explicit HITL verdict**; it does not re-weight by the raw interest
+text, since the pool is already interest-relevant. (An earlier design included an
+interest-overlap term, but the candidate cards carry no usable tag field — tags
+are dropped at the research extraction step — so that term contributed nothing and
+was removed to keep the objective honest.)
+
+### 3.2 Attraction utility
+
+For an attraction card $c$ with human-in-the-loop reaction
+$r \in \{\text{must\_have}, \text{interested}, \varnothing\}$:
 
 $$
-u(c) = w_{\text{rating}}\cdot \widehat{\text{rating}}(c) \;+\; w_{\text{pref}}\cdot \text{overlap}(c, I) \;+\; b(c, r),
+u(c) = w_{\text{rating}}\cdot \widehat{\text{rating}}(c) \;+\; b(c, r),
 $$
 
-with fixed weights $w_{\text{rating}} = 8$, $w_{\text{pref}} = 22$, and
+with fixed weight $w_{\text{rating}} = 8$ and
 
 - $\widehat{\text{rating}}(c) = \text{rating}/5$ if a rating is known, else $0.5$
   (a neutral prior — unknown places are neither rewarded nor punished on quality);
-- $\text{overlap}(c, I)$ — the fraction of the card's tags that match any interest
-  token, compared diacritic-insensitively (so "bãi biển" matches "beach"-tagged
-  interests). This is the **personalization** term: it rewards places aligned with
-  what the traveler said they like;
 - $b(c, r)$ — the HITL boost: $+60$ if must-have (or the researcher flagged the
-  place as explicitly requested), $+15$ if interested, $0$ otherwise.
+  place as explicitly requested by the user), $+15$ if interested, $0$ otherwise.
 
-The large must-have boost ($+60$, versus a maximum of $8 + 22 = 30$ from quality
-and interest match) guarantees that user-prioritized places dominate the prize
-ranking and are therefore the *last* to be dropped under time pressure, even
-before the hard mandatory constraint is considered.
+The large must-have boost ($+60$, against a maximum rating contribution of $8$)
+guarantees that user-prioritized places dominate the prize ranking and are
+therefore the *last* to be dropped under time pressure, independently of the hard
+mandatory constraint.
 
-### 3.2 Restaurant utility
+### 3.3 Restaurant utility
 
-For a restaurant card and the traveler's must-try dishes $T$:
+A restaurant candidate is scored purely on quality, since dish/cuisine preferences
+are already applied when the restaurant pool is searched at the research stage:
 
 $$
-u_{\text{rest}}(c) = 8\cdot \widehat{\text{rating}}(c) \;+\; 20\cdot \text{overlap}(\text{tags}(c) \cup \{\text{cuisine}(c)\}, T).
+u_{\text{rest}}(c) = 8\cdot \widehat{\text{rating}}(c).
 $$
 
-This favors well-rated restaurants whose cuisine or tags match the traveler's
-desired dishes.
-
-### 3.3 Mapping HITL reactions into the model
+### 3.4 Mapping HITL reactions into the model
 
 The candidate pool fed to the solver is the **full discovery pool** (every place
 found during research), shaped by the HITL reactions (`_build_optw_candidates`):
@@ -202,7 +218,7 @@ found during research), shaped by the HITL reactions (`_build_optw_candidates`):
 | *rejected* | excluded from the candidate set entirely |
 | *must-have* | `mandatory = True` (hard inclusion) **and** $+60$ utility |
 | *interested* | optional, $+15$ utility |
-| no reaction | optional, base utility (quality + interest match) |
+| no reaction | optional, rating-only utility |
 
 Feeding the *full* pool — not only the places the user reacted to — lets the solver
 fill otherwise-idle time with good unreacted candidates, while the human's explicit
@@ -402,7 +418,7 @@ high-quality schedules well within the time limit.
 | Lunch window | [120, 270] (11:00–13:30) | meal feasibility |
 | Dinner window | [540, 660] (18:00–20:30) | meal feasibility |
 | Travel speed | 30 km/h | haversine time estimate |
-| Utility weights | rating 8, interest 22, must-have $+60$, interested $+15$ | prize shaping |
+| Utility weights | rating 8, must-have $+60$, interested $+15$ | prize shaping |
 | `UTILITY_PENALTY_SCALE` | 1000 | utility → integer drop penalty |
 | `MEAL_PENALTY` | 300 000 | soft meal inclusion strength |
 | Solver time limit | 30 s | search budget |
@@ -416,8 +432,9 @@ high-quality schedules well within the time limit.
   practice but the *selection* is made on an approximation.
 - **Opening hours** are modeled coarsely (day vs. night windows where known); finer
   per-venue hours are not always available.
-- Utility **weights are fixed and hand-chosen**; their influence is examined through
-  a utility-versus-time-budget sensitivity sweep rather than learned from data.
+- Utility **weights are fixed and hand-chosen** to encode a priority ordering
+  (must-have $\gg$ rating); the absolute values are heuristic rather than learned or
+  tuned, and a dedicated weight-sensitivity analysis is left to future work.
 
 ---
 

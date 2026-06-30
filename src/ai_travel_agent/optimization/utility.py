@@ -1,53 +1,38 @@
 """Deterministic utility scoring for POIs and restaurants.
 
 No embeddings, no API calls — pure functions over card metadata so the OP-TW
-objective is reproducible and unit-testable. Personalization rides on the
-traveler's `interests` (the preference-match term), not on a trip-theme label.
+objective is reproducible and unit-testable.
+
+Personalization is applied at the **research/retrieval** stage (the researchers
+search for places matching the traveller's interests, must-have requests, and
+learned profile) and at **selection** time through the human-in-the-loop verdicts
+encoded below. The utility itself therefore scores generic quality (rating) plus
+the user's explicit HITL choice; it does not re-weight by free-text interests
+(the candidate pool is already interest-shaped upstream).
 """
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class UtilityWeights:
     rating: float
-    pref: float
     must_have: float
 
 
-# Fixed utility weighting. `pref` (interest match) carries personalization;
-# `must_have` dominates so HITL must-haves always outrank discovery extras.
-WEIGHTS = UtilityWeights(rating=8.0, pref=22.0, must_have=60.0)
+# Fixed utility weighting. `must_have` dominates the rating term so a HITL
+# must-have always outranks any non-must-have discovery extra.
+WEIGHTS = UtilityWeights(rating=8.0, must_have=60.0)
 
 # HITL reaction → additive boost (rejected handled upstream by exclusion).
 _HITL_BOOST = {"interested": 15.0, None: 0.0}
 
 
-def _norm(text: str) -> str:
-    nfd = unicodedata.normalize("NFD", str(text))
-    stripped = "".join(c for c in nfd if unicodedata.category(c) != "Mn")
-    return stripped.replace("đ", "d").replace("Đ", "D").casefold().strip()
-
-
-def tag_overlap(tags: list[str], interests: list[str]) -> float:
-    """Fraction of card tags that match any interest token (diacritic-insensitive)."""
-    if not tags or not interests:
-        return 0.0
-    tset = {_norm(t) for t in tags if str(t).strip()}
-    iset = {_norm(i) for i in interests if str(i).strip()}
-    if not tset or not iset:
-        return 0.0
-    hits = sum(1 for t in tset if any(t in i or i in t for i in iset))
-    return hits / len(tset)
-
-
-def poi_utility(card: dict, interests: list[str], hitl_preference: str | None) -> float:
+def poi_utility(card: dict, hitl_preference: str | None) -> float:
     rating = card.get("rating")
     rating_norm = (float(rating) / 5.0) if rating else 0.5  # unknown → neutral
-    pref = tag_overlap(card.get("tags") or [], interests or [])
-    score = WEIGHTS.rating * rating_norm + WEIGHTS.pref * pref
+    score = WEIGHTS.rating * rating_norm
     if hitl_preference == "must_have" or card.get("is_must_have"):
         score += WEIGHTS.must_have
     else:
@@ -55,12 +40,10 @@ def poi_utility(card: dict, interests: list[str], hitl_preference: str | None) -
     return max(0.0, score)
 
 
-def restaurant_utility(card: dict, must_try_dishes: list[str]) -> float:
+def restaurant_utility(card: dict) -> float:
     rating = card.get("rating")
     rating_norm = (float(rating) / 5.0) if rating else 0.5
-    text_tags = [t for t in ((card.get("tags") or []) + [card.get("cuisine", "")]) if t]
-    match = tag_overlap(text_tags, must_try_dishes or [])
-    return max(0.0, 8.0 * rating_norm + 20.0 * match)
+    return max(0.0, 8.0 * rating_norm)
 
 
 def meal_policy() -> dict:

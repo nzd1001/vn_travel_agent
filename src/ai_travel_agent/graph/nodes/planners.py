@@ -101,10 +101,10 @@ def _build_optw_candidates(state: TravelState) -> list[dict]:
     """Full discovery things-to-do pool → OP-TW candidate dicts.
 
     HITL shaping: rejected excluded; must_have → mandatory + boost; interested → boost;
-    no reaction → base utility. Utility is deterministic (personalization via interests).
+    no reaction → base (rating-only) utility. The candidate pool is already
+    interest-shaped at the research stage, so utility is rating + HITL verdict only.
     """
     prefs = _hitl_pref_by_id(state)
-    interests = (state.get("activity_context") or {}).get("interests") or []
     disc = state["discovery_result"]
     raw = (disc.get("activities", []) or []) + (disc.get("attractions", []) or [])
 
@@ -123,7 +123,7 @@ def _build_optw_candidates(state: TravelState) -> list[dict]:
             "lng": c["lng"],
             "duration_mins": int((c.get("duration_hours") or 2.0) * 60),
             "time_restriction": c.get("time_restriction") or "Day",
-            "utility": poi_utility(c, interests, reaction),
+            "utility": poi_utility(c, reaction),
             "mandatory": reaction == "must_have" or bool(c.get("is_must_have")),
             "photo_url": c.get("photo_url"),
             "google_maps_url": c.get("google_maps_url"),
@@ -473,7 +473,6 @@ async def restaurant_candidates_node(state: TravelState) -> dict:
                 HumanMessage(content=task)]
     raw = await run_react_loop(bound_llm, messages, tool_map, max_iterations=12)
 
-    must_try = ctx.get("must_try_dishes") or []
     try:
         extract = ChatOpenAI(model=get_agent_model("restaurant_researcher")).with_structured_output(
             _RestaurantCandidatePool, method="function_calling"
@@ -496,7 +495,7 @@ async def restaurant_candidates_node(state: TravelState) -> dict:
                 "id": f"{slot}:{c['name']}",
                 "name": c["name"],
                 "lat": c["lat"], "lng": c["lng"],
-                "utility": restaurant_utility(c, must_try),
+                "utility": restaurant_utility(c),
                 "duration_mins": dur,
                 "photo_url": c.get("photo_url"),
                 "google_maps_url": c.get("google_maps_url"),
