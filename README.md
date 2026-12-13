@@ -16,6 +16,8 @@
 
 ### [▶️ Watch the demo](https://drive.google.com/file/d/13CnPmd_oqmTjo2pporhv6254AcsZuq-f/view?usp=drive_link)
 
+<img src="assets/plan.png" alt="Generated 3-day Phan Thiết itinerary: chat on the left, day-by-day plan with transit times in the middle, route map on the right" width="100%">
+
 </div>
 
 ---
@@ -29,6 +31,12 @@
 - **Long-term personalization.** Self-hosted **Mem0** on pgvector learns user preferences from chat and HITL reactions. Those preferences are fed into every agent on later trips.
 - **Production-style backend.** FastAPI with SSE streaming and JWT auth. The two-phase HITL flow is stored in a Postgres checkpointer, so it survives server restarts, and LangSmith traces every run.
 - **Rigorous evaluation.** A controlled ablation measures the optimizer's contribution with deterministic metrics that need no judge, plus an LLM judge from a different model family (Claude) to avoid self-preference bias.
+
+## 📸 Human-in-the-Loop Checkpoint
+
+Between research and planning, the user picks a hotel and reacts to things to do. These choices become hard constraints and boosts in the solver.
+
+<img src="assets/options.png" alt="HITL checkpoint: hotel option cards with photos, prices and ratings, followed by the things-to-do selection grid" width="100%">
 
 ## 📊 Results
 
