@@ -130,6 +130,7 @@ def _route_modification(state: ModificationState) -> str | list[Send]:
 
 
 async def _mod_hotel_researcher_node(state: ModificationState) -> dict:
+    """Research hotel alternatives for a modification request (Booking tools)."""
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
@@ -156,6 +157,7 @@ async def _mod_hotel_researcher_node(state: ModificationState) -> dict:
 
 
 async def _mod_restaurant_researcher_node(state: ModificationState) -> dict:
+    """Research restaurant alternatives for a modification request (SerpAPI Maps)."""
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
@@ -178,6 +180,7 @@ async def _mod_restaurant_researcher_node(state: ModificationState) -> dict:
 
 
 async def _mod_activity_researcher_node(state: ModificationState) -> dict:
+    """Research activity alternatives for a modification request (SerpAPI Maps)."""
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_openai import ChatOpenAI
     from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop

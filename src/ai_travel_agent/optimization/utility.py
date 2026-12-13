@@ -17,6 +17,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class UtilityWeights:
+    """Weights for the additive POI utility: rating term + must-have boost."""
+
     rating: float
     must_have: float
 
@@ -30,6 +32,11 @@ _HITL_BOOST = {"interested": 15.0, None: 0.0}
 
 
 def poi_utility(card: dict, hitl_preference: str | None) -> float:
+    """Score a POI card: normalized rating plus the HITL verdict boost.
+
+    ``must_have`` (verdict or card flag) adds the dominant boost; ``interested``
+    adds a small one. Rejected cards never reach here — excluded upstream.
+    """
     rating = card.get("rating")
     rating_norm = (float(rating) / 5.0) if rating else 0.5  # unknown → neutral
     score = WEIGHTS.rating * rating_norm
@@ -41,6 +48,7 @@ def poi_utility(card: dict, hitl_preference: str | None) -> float:
 
 
 def restaurant_utility(card: dict) -> float:
+    """Score a restaurant card by normalized rating only (no HITL input)."""
     rating = card.get("rating")
     rating_norm = (float(rating) / 5.0) if rating else 0.5
     return max(0.0, 8.0 * rating_norm)

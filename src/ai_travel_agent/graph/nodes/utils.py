@@ -58,6 +58,22 @@ def budget_tier_line(state: dict) -> str:
     return f"BUDGET TIER: {tier}" + (f" — {guidance}" if guidance else "") + "\n"
 
 
+def fmt_list(items: list) -> str:
+    """Join list items into prompt text; 'none' when the list is empty."""
+    return ", ".join(items) if items else "none"
+
+
+def memory_block(state: dict) -> str:
+    """Learned-preference prompt block from Mem0 (past trips). Empty string if none."""
+    profile = state.get("memory_profile") or ""
+    if not profile:
+        return ""
+    return (
+        "\nLEARNED PREFERENCES (from this user's past trips — weight these, but the current "
+        "trip's explicit requests always win on conflict):\n" + profile + "\n"
+    )
+
+
 def bind_crewai_tools(llm: Any, tools: list) -> tuple[Any, dict[str, Any]]:
     """Bind CrewAI tools to an LLM for schema-aware tool calling.
 

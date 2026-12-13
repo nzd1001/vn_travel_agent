@@ -3,6 +3,7 @@
 import json
 import os
 import logging
+import time
 import requests
 from typing import Optional, Type
 from pydantic import BaseModel, Field, field_validator
@@ -12,6 +13,31 @@ logger = logging.getLogger(__name__)
 
 SERPAPI_KEY = os.getenv("SERPAPI_KEY", "")
 SERPAPI_BASE = "https://serpapi.com/search"
+
+
+def _serpapi_get(params: dict, timeout: int = 30) -> requests.Response:
+    """GET from SerpAPI with retries on timeout and 429 rate-limit bursts.
+
+    Discovery + HITL enrichment fire many requests in quick succession; SerpAPI
+    throttles those with 429s, which silently strips photos from cards. A short
+    backoff recovers most of them.
+    """
+    r: requests.Response | None = None
+    for attempt in range(3):
+        try:
+            r = requests.get(SERPAPI_BASE, params=params, timeout=timeout)
+        except requests.exceptions.Timeout:
+            if attempt == 2:
+                raise
+            logger.warning("SerpAPI timeout on attempt %d, retrying…", attempt + 1)
+            continue
+        if r.status_code == 429 and attempt < 2:
+            wait = 1.5 * (attempt + 1)
+            logger.warning("SerpAPI 429 rate-limited, retrying in %.1fs…", wait)
+            time.sleep(wait)
+            continue
+        return r
+    return r
 
 
 def _best_thumbnail(item: dict) -> str:
@@ -48,14 +74,7 @@ def serpapi_maps_search(name: str, destination: str, hl: str = "vi") -> dict | N
         "gl": "vn",
     }
     try:
-        for _attempt in range(2):
-            try:
-                r = requests.get(SERPAPI_BASE, params=params, timeout=30)
-                break
-            except requests.exceptions.Timeout:
-                if _attempt == 1:
-                    raise
-                logger.warning("SerpAPI enrichment timeout on attempt 1, retrying…")
+        r = _serpapi_get(params)
         r.raise_for_status()
         data = r.json()
         results = data.get("local_results", [])
@@ -109,6 +128,7 @@ class SerpApiMapsSearchTool(BaseTool):
     args_schema: Type[BaseModel] = SerpApiMapsInput
 
     def _run(self, query: str, destination: str, ll: Optional[str] = None, limit: int = 10) -> str:
+        """Search Google Maps via SerpAPI; return matching places as JSON text."""
         if not SERPAPI_KEY:
             return json.dumps({"error": "SERPAPI_KEY not set", "results": []})
 
@@ -129,16 +149,15 @@ class SerpApiMapsSearchTool(BaseTool):
             params["ll"] = ll
 
         try:
-            for _attempt in range(2):
-                try:
-                    r = requests.get(SERPAPI_BASE, params=params, timeout=30)
-                    break
-                except requests.exceptions.Timeout:
-                    if _attempt == 1:
-                        raise
-                    logger.warning("SerpAPI timeout on attempt 1, retrying…")
+            r = _serpapi_get(params)
             r.raise_for_status()
-            raw = r.json().get("local_results", [])[:limit]
+            data = r.json()
+            raw = data.get("local_results", [])
+            if not raw and data.get("place_results"):
+                # Specific-place queries (common with Vietnamese phrasing) resolve
+                # to a single place_results object instead of a local_results array.
+                raw = [data["place_results"]]
+            raw = raw[:limit]
 
             results = []
             for item in raw:
@@ -202,6 +221,7 @@ class SerpApiDirectionsTool(BaseTool):
     args_schema: Type[BaseModel] = SerpApiDirectionsInput
 
     def _run(self, start_addr: str, end_addr: str, travel_mode: str = "driving") -> str:
+        """Get directions between two addresses via SerpAPI; return route info as JSON text."""
         if not SERPAPI_KEY:
             return json.dumps({"error": "SERPAPI_KEY not set"})
 
@@ -215,14 +235,7 @@ class SerpApiDirectionsTool(BaseTool):
         }
 
         try:
-            for _attempt in range(2):
-                try:
-                    r = requests.get(SERPAPI_BASE, params=params, timeout=30)
-                    break
-                except requests.exceptions.Timeout:
-                    if _attempt == 1:
-                        raise
-                    logger.warning("SerpAPI directions timeout on attempt 1, retrying…")
+            r = _serpapi_get(params)
             r.raise_for_status()
             data = r.json()
 

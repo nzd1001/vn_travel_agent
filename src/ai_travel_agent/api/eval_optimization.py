@@ -13,17 +13,20 @@ _CONSISTENCY_GRACE_MIN = 1   # tolerate 1 min of rounding when checking timeline
 
 
 def _norm(t: str) -> str:
+    """Diacritic-strip and lowercase text for name/label matching."""
     nfd = unicodedata.normalize("NFD", str(t))
     s = "".join(c for c in nfd if unicodedata.category(c) != "Mn")
     return s.replace("đ", "d").replace("Đ", "D").casefold().strip()
 
 
 def _to_min(clock: str) -> int | None:
+    """Parse the first 'HH:MM' in a string to minutes since midnight, else None."""
     m = re.search(r"(\d{1,2}):(\d{2})", str(clock))
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
 
 def _all_activities(itin: dict):
+    """Yield (normalized section label, activity dict) for every activity in the itinerary."""
     for d in itin.get("days", []):
         for s in d.get("sections", []):
             label = _norm(s.get("label", ""))
@@ -85,7 +88,7 @@ def compute_optimization_metrics(itinerary_json: dict, optw_diagnostics: dict) -
 #   {"Day_1": [{name, arrival_clock "HH:MM", duration_mins, lat, lng,
 #               type in {depot, hotel_return, lunch, dinner} or absent}, ...]}
 # All deterministic, no network. `constraint_satisfaction` is the reported metric;
-# the violation helpers feed it (and are exposed for unit tests / debugging).
+# the violation helpers below feed it and are also exposed individually.
 
 
 def _haversine_mins(lat1: float, lng1: float, lat2: float, lng2: float,
@@ -111,6 +114,7 @@ def _day_stops(backbone: dict) -> list[tuple[int, str, list]]:
 
 
 def _has_coords(stop: dict) -> bool:
+    """True when a backbone stop carries both lat and lng."""
     return stop.get("lat") is not None and stop.get("lng") is not None
 
 

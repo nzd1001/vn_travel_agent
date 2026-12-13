@@ -1,10 +1,11 @@
+"""JWT auth router: register, login, and current-user endpoints (HS256, 30-day expiry)."""
 import os
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/auth")
 
@@ -18,6 +19,7 @@ _bearer = HTTPBearer(auto_error=False)
 # ── JWT helpers ─────────────────────────────────────────────────────────────
 
 def create_jwt(user_id: str) -> str:
+    """Issue a signed HS256 JWT for the user with the standard expiry."""
     payload = {
         "sub": user_id,
         "exp": datetime.utcnow() + timedelta(days=_TOKEN_EXPIRE_DAYS),
@@ -26,6 +28,7 @@ def create_jwt(user_id: str) -> str:
 
 
 def decode_jwt(token: str) -> dict | None:
+    """Decode and verify a JWT; None when invalid or expired."""
     try:
         return jwt.decode(token, _SECRET, algorithms=[_ALGORITHM])
     except JWTError:
@@ -35,17 +38,23 @@ def decode_jwt(token: str) -> dict | None:
 # ── Request / response schemas ───────────────────────────────────────────────
 
 class RegisterRequest(BaseModel):
+    """Sign-up payload."""
+
     name: str
     email: str
     password: str
 
 
 class LoginRequest(BaseModel):
+    """Login payload."""
+
     email: str
     password: str
 
 
 class AuthResponse(BaseModel):
+    """Auth result: bearer token + public user fields."""
+
     token: str
     user: dict
 
@@ -54,6 +63,7 @@ class AuthResponse(BaseModel):
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register(req: RegisterRequest):
+    """Create a new account and return an auth token."""
     from ai_travel_agent.db.database import SessionLocal
     from ai_travel_agent.db.user_repo import create_user, get_user_by_email
 
@@ -70,6 +80,7 @@ def register(req: RegisterRequest):
 
 @router.post("/login", response_model=AuthResponse)
 def login(req: LoginRequest):
+    """Authenticate email + password and return an auth token."""
     from ai_travel_agent.db.database import SessionLocal
     from ai_travel_agent.db.user_repo import get_user_by_email, verify_password
 
@@ -86,6 +97,7 @@ def login(req: LoginRequest):
 
 @router.get("/me")
 def me(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+    """Return the authenticated user's profile from the bearer token."""
     if not credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
     payload = decode_jwt(credentials.credentials)

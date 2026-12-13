@@ -1,13 +1,18 @@
+"""Request/response models for the chat and modification API endpoints."""
 from typing import List, Optional
 from pydantic import BaseModel, field_validator
 
 
 class Message(BaseModel):
+    """One chat message (user or assistant)."""
+
     role: str  # "user" | "assistant"
     content: str
 
 
 class ChatRequest(BaseModel):
+    """Payload for POST /api/chat."""
+
     messages: List[Message]
     itinerary: Optional[str] = None
     session_id: Optional[str] = None
@@ -15,6 +20,8 @@ class ChatRequest(BaseModel):
 
 
 class TripInfo(BaseModel):
+    """Confirmed trip details collected by the chat assistant."""
+
     destination: str
     days: int
     start_date: str  # YYYY-MM-DD
@@ -31,6 +38,8 @@ class TripInfo(BaseModel):
 
 
 class ModificationRequest(BaseModel):
+    """A user request to change part of a completed itinerary."""
+
     what: str  # "hotel" | "restaurant" | "activity" | "schedule" | "general"
     details: str
     day: Optional[int] = None  # must be >= 1 if set
@@ -38,12 +47,15 @@ class ModificationRequest(BaseModel):
     @field_validator("day")
     @classmethod
     def day_must_be_positive(cls, v: Optional[int]) -> Optional[int]:
+        """Reject non-positive day numbers."""
         if v is not None and v < 1:
             raise ValueError("day must be >= 1")
         return v
 
 
 class ChatResponse(BaseModel):
+    """Assistant reply plus plan/modification signals for the frontend."""
+
     message: str
     ready_to_plan: bool = False
     trip_info: Optional[TripInfo] = None
@@ -53,6 +65,8 @@ class ChatResponse(BaseModel):
 
 
 class ModifyPlanRequest(BaseModel):
+    """Payload for POST /api/orchestrate/{trip_id}/modify."""
+
     current_itinerary_json: dict
     modification: ModificationRequest
     trip_context: Optional[str] = None

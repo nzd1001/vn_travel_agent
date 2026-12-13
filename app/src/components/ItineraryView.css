@@ -112,9 +112,8 @@
   gap: 7px;
   font-size: 0.8rem;
   color: var(--text-muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-left: 2px solid rgba(201,152,62,0.35);
+  background: var(--gold-dim);
+  border: 1px solid rgba(143,104,18,0.25);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   line-height: 1.5;
@@ -160,7 +159,7 @@
   font-weight: 600;
   color: var(--gold);
   background: var(--gold-dim);
-  border: 1px solid rgba(201,152,62,0.18);
+  border: 1px solid rgba(143,104,18,0.18);
   padding: 3px 8px;
   border-radius: var(--radius-full);
   white-space: nowrap;
@@ -212,7 +211,7 @@
   font-weight: 600;
   color: var(--jade);
   background: var(--jade-dim);
-  border: 1px solid rgba(45,122,98,0.2);
+  border: 1px solid rgba(31,106,82,0.2);
   padding: 2px 9px;
   border-radius: var(--radius-full);
   letter-spacing: 0.2px;

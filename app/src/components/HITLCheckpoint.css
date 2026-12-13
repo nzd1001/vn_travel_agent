@@ -137,8 +137,8 @@
 .hitl-card__must-badge {
   font-size: 0.7rem;
   font-weight: 700;
-  color: #fff;
-  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #fdfbf6;
+  background: linear-gradient(135deg, #c07f0a, #96660a);
   border-radius: 4px;
   padding: 2px 6px;
   white-space: nowrap;
@@ -183,7 +183,7 @@
   background: var(--gold-dim);
 }
 .hitl-card__tag--season {
-  color: #4aab85;
+  color: var(--jade);
   border-color: var(--jade-dim);
   background: var(--jade-dim);
 }
@@ -208,7 +208,7 @@
 
 .hitl-card__maps-link {
   font-size: 0.73rem;
-  color: #4285f4;
+  color: #1a5fd0;
   text-decoration: none;
   align-self: flex-start;
   transition: opacity var(--t);
@@ -246,46 +246,17 @@
 .hitl-reaction--interested.hitl-reaction--active {
   background: var(--jade-dim);
   border-color: var(--jade);
-  color: #4aab85;
+  color: var(--jade);
 }
 .hitl-reaction--rejected.hitl-reaction--active {
   background: var(--danger-dim);
   border-color: var(--danger);
-  color: #e06060;
+  color: var(--danger);
 }
-
-/* Notes */
-.hitl-card__notes-toggle {
-  background: none;
-  border: none;
-  color: var(--text-faint);
-  font-size: 0.75rem;
-  cursor: pointer;
-  padding: 0;
-  text-align: left;
-  transition: color var(--t);
-}
-.hitl-card__notes-toggle:hover { color: var(--text-muted); }
-
-.hitl-card__notes {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--surface-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 0.8rem;
-  font-family: var(--font-body);
-  padding: 8px;
-  resize: none;
-  outline: none;
-  transition: border-color var(--t);
-}
-.hitl-card__notes:focus { border-color: var(--border-2); }
 
 /* Flight panel */
 .hitl-panel--flight {
-  background: linear-gradient(135deg, rgba(184,142,80,0.06) 0%, transparent 60%);
+  background: linear-gradient(135deg, rgba(143,104,18,0.06) 0%, transparent 60%);
   border: 1px solid var(--gold-dim);
   border-radius: var(--radius-md);
   margin: 0 24px;

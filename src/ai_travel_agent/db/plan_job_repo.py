@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 
 def _now() -> datetime:
+    """Current UTC timestamp for row created_at/updated_at."""
     return datetime.now(timezone.utc)
 
 
@@ -21,6 +22,7 @@ def create_job(
     start_date: str,
     task_packet: dict,
 ) -> None:
+    """Insert a new pending plan_jobs row for a trip."""
     db.execute(
         text("""
             INSERT INTO plan_jobs
@@ -42,6 +44,7 @@ def create_job(
 
 
 def update_status(db: Session, *, trip_id: str, status: str) -> None:
+    """Update a job's status column."""
     db.execute(
         text("UPDATE plan_jobs SET status = :status, updated_at = :now WHERE id = :id"),
         {"status": status, "id": trip_id, "now": _now()},
@@ -50,6 +53,7 @@ def update_status(db: Session, *, trip_id: str, status: str) -> None:
 
 
 def set_discovery_result(db: Session, *, trip_id: str, discovery_result: dict) -> None:
+    """Store discovery results and move the job to 'hitl_wait'."""
     db.execute(
         text("""
             UPDATE plan_jobs
@@ -64,6 +68,7 @@ def set_discovery_result(db: Session, *, trip_id: str, discovery_result: dict) -
 
 
 def set_preference_packet(db: Session, *, trip_id: str, preference_packet: dict) -> None:
+    """Store the HITL preference packet and move the job to 'planning'."""
     db.execute(
         text("""
             UPDATE plan_jobs
@@ -78,6 +83,7 @@ def set_preference_packet(db: Session, *, trip_id: str, preference_packet: dict)
 
 
 def set_result(db: Session, *, trip_id: str, result: dict) -> None:
+    """Store the final itinerary result and mark the job 'complete'."""
     db.execute(
         text("""
             UPDATE plan_jobs
@@ -92,6 +98,7 @@ def set_result(db: Session, *, trip_id: str, result: dict) -> None:
 
 
 def set_error(db: Session, *, trip_id: str, error: str) -> None:
+    """Record an error message and mark the job 'error'."""
     db.execute(
         text("""
             UPDATE plan_jobs
@@ -104,6 +111,7 @@ def set_error(db: Session, *, trip_id: str, error: str) -> None:
 
 
 def get_job(db: Session, trip_id: str) -> dict | None:
+    """Fetch a plan_jobs row as a dict, or None if not found."""
     row = db.execute(
         text("""
             SELECT id, user_id, destination, days, start_date,

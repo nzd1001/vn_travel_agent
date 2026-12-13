@@ -1,12 +1,12 @@
 """Mem0-backed user profiling layer.
 
-Replaces the old three-tier tag preference system. Mem0 auto-extracts natural-language
-preference memories from conversation + HITL reactions, manages dedup/update/contradiction
-internally, and serves semantic recall at query time. Self-hosted on the existing Supabase
-pgvector instance (reuses DATABASE_URL).
+Mem0 auto-extracts natural-language preference memories from conversation + HITL
+reactions, manages dedup/update/contradiction internally, and serves semantic
+recall at query time. Self-hosted on the existing Supabase pgvector instance
+(reuses DATABASE_URL).
 
-Every helper degrades gracefully: if Mem0 is unavailable (import error, no Postgres, runtime
-failure) the helpers log and no-op — they never raise into a request or graph path.
+Every helper degrades gracefully: if Mem0 is unavailable (import error, no Postgres,
+runtime failure) the helpers log and no-op — they never raise into a request or graph path.
 """
 
 import logging
@@ -31,6 +31,7 @@ _CONN_LOST_MARKERS = ("connection is lost", "connection is closed", "connection 
 
 
 def _is_conn_lost(exc: Exception) -> bool:
+    """True when the exception looks like a dropped pgvector connection."""
     msg = str(exc).lower()
     return any(m in msg for m in _CONN_LOST_MARKERS)
 
@@ -59,7 +60,7 @@ def _parse_pg(url: str) -> dict | None:
         "host": parsed.hostname or "localhost",
         "port": str(parsed.port or 5432),
         "dbname": (parsed.path or "/postgres").lstrip("/") or "postgres",
-        # Overrides the individual params above; carries TCP keepalives via libpq.
+        # connection_string wins over the fields above and carries the keepalives.
         "connection_string": conn_str,
     }
 
@@ -159,13 +160,10 @@ def remember_hitl(
                 continue
             card = card_lookup.get(str(entry.get("id", ""))) or {}
             desc = card.get("description") or ""
-            note = entry.get("notes") or ""
             line = f"{verb[reaction]} {name}"
             if desc:
                 line += f" ({desc[:80]})"
             line += f" in {destination}."
-            if note:
-                line += f" Note: {note}"
             statements.append(line)
 
     if not statements:

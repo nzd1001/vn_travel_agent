@@ -3,6 +3,8 @@ from typing import TypedDict
 
 
 class TravelState(TypedDict):
+    """Shared state of the main travel-planning graph (discovery → HITL → planning)."""
+
     # ── Input ─────────────────────────────────────────────────────────────────
     task_packet: dict      # TaskPacket fields: destination, days, budget, start_date, language, origin_city, etc.
     user_id: str | None
@@ -46,6 +48,8 @@ class TravelState(TypedDict):
 
 
 class ModificationState(TypedDict):
+    """State of the post-completion modification mini-graph."""
+
     modification: dict              # {what, details, day, trip_context, current_itinerary_json}
     research_result: str            # set by optional researcher node; empty string if skipped
     updated_itinerary_json: dict    # final output

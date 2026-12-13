@@ -53,6 +53,34 @@ export function useChat(tripId, initialMessages, initialItinerary, initialItiner
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // HITL restore heal: when reloading into HITL with cards missing photos
+  // (e.g. enrichment was rate-limited when the checkpoint was created),
+  // reconnect the stream once — the server replays the pending checkpoint
+  // with photos re-enriched. Skipped when every card already has a photo.
+  useEffect(() => {
+    if (initialPhase !== 'hitl' || !initialOrchestratedTripId) return;
+    const cards = [
+      ...(initialCheckpointData?.hotels ?? []),
+      ...(initialCheckpointData?.activities ?? []),
+      ...(initialCheckpointData?.attractions ?? []),
+    ];
+    if (cards.length === 0 || cards.every(c => c.photo_url)) return;
+    if (cleanupRef.current) cleanupRef.current();
+    cleanupRef.current = streamOrchestratedPlanning(initialOrchestratedTripId, (event) => {
+      if (event.type !== 'hitl_checkpoint') return;
+      let cpData = event.discovery_result ?? {};
+      if (typeof cpData === 'string') { try { cpData = JSON.parse(cpData); } catch { cpData = {}; } }
+      setCheckpointData(cpData);
+      saveConversation(userId, tripId, {
+        messages, checkpointData: cpData, phase: 'hitl', sessionId,
+        orchestratedTripId: initialOrchestratedTripId,
+        hitlRound, lastPreferences,
+      });
+    });
+  // Only runs once on mount — intentional
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const _tripContext = useCallback(() => {
     if (!tripInfo) return null;
     return `${tripInfo.destination}, ${tripInfo.days} days, budget ${tripInfo.budget}`;

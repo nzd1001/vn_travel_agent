@@ -1,6 +1,5 @@
 # src/ai_travel_agent/graph/nodes/synthesizer.py
 import logging
-import os
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
@@ -11,7 +10,6 @@ from ai_travel_agent.graph.enrichment import (
     enrich_hotel_urls,
     enrich_missing_urls,
     enrich_restaurant_urls,
-    write_discovery_to_dkb,
 )
 from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
 from ai_travel_agent.graph.state import TravelState
@@ -110,19 +108,9 @@ async def hitl_checkpoint_node(state: TravelState) -> dict:
     for i, a in enumerate(enriched.get("activities", []), 1):
         a["id"] = f"a{i}"
 
-    # Write to DKB cache (non-critical) — skip during benchmark runs so synthetic
-    # discovery results don't pollute the shared cache real users read from, and
-    # skip on modification rounds (round 1 already wrote this destination).
-    if not os.environ.get("BENCHMARK_MODE") and not state.get("hitl_round"):
-        try:
-            write_discovery_to_dkb(destination, DiscoveryResult(**enriched))
-        except Exception:
-            pass
-
     log.info("hitl_checkpoint: presenting cards (round=%d)", state.get("hitl_round", 0))
 
-    # Graph pauses here. enriched dict is surfaced as the interrupt value.
-    # Graph resumes when Command(resume=preference_packet) is submitted.
+    # Pause until the user submits preferences via Command(resume=...).
     preference_packet: dict = interrupt(enriched)
 
     return {

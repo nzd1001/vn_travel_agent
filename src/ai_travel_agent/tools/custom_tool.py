@@ -147,14 +147,13 @@ class CalendarGeneratorTool(BaseTool):
     )
     args_schema: Type[BaseModel] = CalendarGeneratorInput
 
-    def _parse_events(self, events_data: str, start_date_str: str) -> List[Dict]:
-        """Parse the formatted events data into structured event dictionaries."""
+    def _parse_events(self, events_data: str) -> List[Dict]:
+        """Parse the formatted events text into a list of event dictionaries."""
         events = []
         current_event = {}
-        
-        # Split by lines and process
+
         lines = events_data.strip().split('\n')
-        
+
         for line in lines:
             line = line.strip()
             if not line:
@@ -162,8 +161,7 @@ class CalendarGeneratorTool(BaseTool):
                     events.append(current_event)
                     current_event = {}
                 continue
-            
-            # Parse event fields
+
             if line.startswith('- Title:') or line.startswith('Title:'):
                 if current_event:
                     events.append(current_event)
@@ -179,49 +177,44 @@ class CalendarGeneratorTool(BaseTool):
             elif line.startswith('- Description:') or line.startswith('Description:'):
                 current_event['description'] = line.split(':', 1)[1].strip()
         
-        # Add the last event if exists
         if current_event:
             events.append(current_event)
-        
+
         return events
 
     def _create_datetime(self, date_str: str, time_str: str) -> datetime:
         """Create a datetime object from date and time strings."""
         try:
-            # Try to parse the date
             date_formats = ['%Y-%m-%d', '%B %d, %Y', '%b %d, %Y', '%d/%m/%Y', '%m/%d/%Y']
             date_obj = None
-            
+
             for fmt in date_formats:
                 try:
                     date_obj = datetime.strptime(date_str, fmt)
                     break
                 except ValueError:
                     continue
-            
+
             if not date_obj:
-                # Try to extract date from string
                 date_match = re.search(r'(\d{4})-(\d{2})-(\d{2})', date_str)
                 if date_match:
                     date_obj = datetime(int(date_match.group(1)), int(date_match.group(2)), int(date_match.group(3)))
-            
-            # Parse time
+
             time_formats = ['%I:%M %p', '%H:%M', '%I %p', '%H']
             time_obj = None
-            
+
             for fmt in time_formats:
                 try:
                     time_obj = datetime.strptime(time_str.strip(), fmt)
                     break
                 except ValueError:
                     continue
-            
+
             if date_obj and time_obj:
                 return datetime.combine(date_obj.date(), time_obj.time())
             elif date_obj:
                 return date_obj
-            
-            # Fallback to current time
+
             return datetime.now()
         except Exception:
             return datetime.now()
@@ -239,7 +232,7 @@ class CalendarGeneratorTool(BaseTool):
             cal.add('x-wr-timezone', 'UTC')
             
             # Parse events
-            events = self._parse_events(events_data, start_date)
+            events = self._parse_events(events_data)
             
             if not events:
                 return "Error: No events could be parsed from the provided data."
@@ -276,12 +269,10 @@ class CalendarGeneratorTool(BaseTool):
                 if event_data.get('description'):
                     event.add('description', event_data['description'])
                 
-                # Add unique ID
                 event.add('uid', f"{start_dt.strftime('%Y%m%d%H%M%S')}-{event_data.get('title', 'event').replace(' ', '-')}@ai-travel-agent")
-                
+
                 cal.add_component(event)
-            
-            # Save to file in exports directory
+
             os.makedirs('exports', exist_ok=True)
             filename = f"{destination.replace(' ', '_')}_itinerary.ics"
             filepath = os.path.join(os.getcwd(), 'exports', filename)

@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -28,7 +29,7 @@ load_dotenv()
 
 _log_dir = Path("logs")
 _log_dir.mkdir(exist_ok=True)
-_log_file = _log_dir / f"{__import__('datetime').datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log"
+_log_file = _log_dir / f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log"
 
 logging.config.dictConfig({
     "version": 1,
@@ -61,8 +62,7 @@ logging.config.dictConfig({
     },
 })
 
-#from ai_travel_agent.tracing import setup_tracing
-#setup_tracing()
+log = logging.getLogger(__name__)
 
 init_db()
 
@@ -82,6 +82,7 @@ _lg_cp_cm = None   # context manager kept open for checkpointer connection lifet
 
 @app.on_event("startup")
 async def _startup():
+    """Compile the travel graph with a Postgres or SQLite checkpointer."""
     global travel_graph, _lg_cp_cm
     from ai_travel_agent.graph.graphs import build_travel_graph
     db_url = os.getenv("DATABASE_URL", "")
@@ -100,6 +101,7 @@ async def _startup():
 
 @app.on_event("shutdown")
 async def _shutdown():
+    """Close the checkpointer connection opened at startup."""
     global _lg_cp_cm
     if _lg_cp_cm is not None:
         try:
@@ -110,8 +112,8 @@ async def _shutdown():
 
 @app.get("/api/health")
 def health() -> dict:
+    """Liveness check."""
     return {"status": "ok"}
-
 
 
 @app.post("/api/chat", response_model=ChatResponse)
@@ -119,13 +121,11 @@ def chat_endpoint(
     req: ChatRequest,
     user_id: str | None = Depends(get_optional_user),
 ) -> ChatResponse:
+    """Conversational assistant endpoint with session history and Mem0 profile injection."""
     from ai_travel_agent.api.chat_agent import chat
     from ai_travel_agent.db.database import SessionLocal
     from ai_travel_agent.db.user_memory import UserMemoryStore
     from ai_travel_agent.db.user_repo import create_session, save_message
-
-    import logging
-    _log = logging.getLogger(__name__)
 
     session_id = req.session_id
     user_profile: str | None = None
@@ -160,26 +160,8 @@ def chat_endpoint(
                 except Exception:
                     pass
 
-                # Load agent traces for post-plan explainability
-                if req.trip_id:
-                    try:
-                        from ai_travel_agent.db.agent_trace_repo import get_traces_for_job
-                        traces = get_traces_for_job(db, req.trip_id)
-                        if traces:
-                            trace_lines = []
-                            for t in traces:
-                                agent = t.get("agent") or t.get("agent_name", "agent")
-                                reasoning = t.get("reasoning") or ""
-                                selected = t.get("selected")
-                                if reasoning or selected:
-                                    trace_lines.append(f"- {agent}: {reasoning or str(selected)[:120]}")
-                            if trace_lines:
-                                traces_str = "\n".join(trace_lines)
-                                user_profile = (user_profile or "") + f"\n\n## Agent Research Notes\n{traces_str}"
-                    except Exception:
-                        pass
     except Exception as exc:
-        _log.warning("chat_endpoint DB/profile load failed, continuing without history: %s", exc)
+        log.warning("chat_endpoint DB/profile load failed, continuing without history: %s", exc)
 
     from ai_travel_agent.api.models import Message as MsgModel
     msg_objs = [MsgModel(role=m.role, content=m.content) if hasattr(m, "role") else MsgModel(**m) for m in messages]
@@ -187,7 +169,7 @@ def chat_endpoint(
         response = chat(msg_objs, req.itinerary, user_profile=user_profile)
     except Exception as exc:
         # Transient LLM/upstream failures should not surface as a raw 500 toast.
-        _log.warning("chat() failed: %s", exc)
+        log.warning("chat() failed: %s", exc)
         return ChatResponse(
             message="Xin lỗi, mình gặp sự cố tạm thời khi xử lý. Bạn thử gửi lại tin nhắn nhé.",
             session_id=session_id,
@@ -198,14 +180,14 @@ def chat_endpoint(
             with SessionLocal() as db:
                 save_message(db, session_id=session_id, role="assistant", content=response.message)
         except Exception as exc:
-            _log.warning("chat_endpoint assistant save_message failed: %s", exc)
+            log.warning("chat_endpoint assistant save_message failed: %s", exc)
 
     # When user confirms trip ready, capture the conversation (incl. preference corrections) into Mem0
     if response.ready_to_plan and user_id:
-        import threading
         recent_msgs = [{"role": m.role, "content": m.content} for m in msg_objs]
 
         def _remember():
+            """Write the confirmed conversation into Mem0 (best-effort)."""
             try:
                 from ai_travel_agent.memory.mem0_store import remember_conversation
                 remember_conversation(user_id, recent_msgs)
@@ -240,6 +222,7 @@ def get_session(session_id: str) -> dict:
 def orchestrate_stream_modification(trip_id: str, modify_id: str):
     """SSE stream for orchestrated modification — delegates to trip_store polling."""
     def generator() -> Iterator[str]:
+        """Poll trip_store until the modification completes or errors."""
         mod = trip_store.get_modification(modify_id)
         if not mod:
             yield f"data: {json.dumps({'type': 'error', 'message': 'Modification not found'})}\n\n"
@@ -312,6 +295,7 @@ def orchestrate_modify(trip_id: str, req: ModifyPlanRequest) -> dict:
     }
 
     def _run_mod() -> None:
+        """Run the modification graph in a worker thread and record the result."""
         import asyncio as _asyncio
         from langgraph.checkpoint.memory import MemorySaver
         from ai_travel_agent.graph.graphs import build_modification_graph
@@ -378,6 +362,7 @@ async def _lg_store_trip_inputs(trip_id: str, task_packet: dict, user_id: str | 
 
 
 async def _lg_mark_trip_resuming(trip_id: str, preference_packet: dict) -> None:
+    """Store the HITL preference packet so the next /stream call resumes the graph."""
     from ai_travel_agent.db.database import SessionLocal
     from ai_travel_agent.db.plan_job_repo import mark_trip_resuming
     with SessionLocal() as db:
@@ -463,7 +448,25 @@ async def lg_stream(trip_id: str):
             # instead of restarting discovery from scratch.
             interrupt_val = pending_interrupts[0].interrupts[0].value
 
+            # Heal stale checkpoints: refetch photos/links that were dropped by
+            # SerpAPI rate-limiting when the checkpoint was first created.
+            # No-op (zero API calls) when every card already has a valid photo.
+            try:
+                import asyncio as _asyncio
+                from ai_travel_agent.graph.enrichment import enrich_hotel_urls, enrich_missing_urls
+                dest = (job or {}).get("destination") or ""
+                if isinstance(interrupt_val, dict) and dest:
+                    interrupt_val["hotels"] = await _asyncio.to_thread(
+                        enrich_hotel_urls, interrupt_val.get("hotels") or [], dest)
+                    interrupt_val["activities"] = await _asyncio.to_thread(
+                        enrich_missing_urls, interrupt_val.get("activities") or [], dest)
+                    interrupt_val["attractions"] = await _asyncio.to_thread(
+                        enrich_missing_urls, interrupt_val.get("attractions") or [], dest)
+            except Exception as exc:
+                log.warning("HITL replay re-enrichment failed: %s", exc)
+
             async def replay():
+                """Re-emit the pending HITL checkpoint without re-running the graph."""
                 yield f"data: {json.dumps({'type': 'hitl_checkpoint', 'discovery_result': interrupt_val})}\n\n"
 
             return StreamingResponse(
@@ -496,10 +499,12 @@ async def lg_stream(trip_id: str):
             }
 
     async def generate():
+        """Pump graph events into SSE messages, with 15s heartbeats."""
         import asyncio as _asyncio
         queue: _asyncio.Queue = _asyncio.Queue()
 
         async def _drain():
+            """Forward graph events into the queue; sentinel None marks the end."""
             try:
                 async for event in travel_graph.astream_events(inputs, config=config, version="v2"):
                     await queue.put(event)
@@ -528,8 +533,7 @@ async def lg_stream(trip_id: str):
                 exc = drain_task.exception()
                 if exc:
                     import traceback as _tb
-                    import logging as _log
-                    _log.getLogger(__name__).error(
+                    log.error(
                         "Graph execution failed:\n%s",
                         "".join(_tb.format_exception(type(exc), exc, exc.__traceback__))
                     )
@@ -551,8 +555,8 @@ async def lg_stream(trip_id: str):
                 _lg_save_result(trip_id, result_json, result_md)
                 yield f"data: {json.dumps({'type': 'complete', 'itinerary_json': result_json, 'itinerary': result_md})}\n\n"
         except Exception as exc:
-            import traceback as _tb, logging as _log
-            _log.getLogger(__name__).error(
+            import traceback as _tb
+            log.error(
                 "SSE stream error:\n%s",
                 "".join(_tb.format_exception(type(exc), exc, exc.__traceback__))
             )
@@ -585,6 +589,7 @@ def _lg_get_itinerary(trip_id: str) -> tuple[dict, str]:
 
 @app.get("/api/langgraph/{trip_id}/download/zip")
 def lg_download_zip(trip_id: str):
+    """Serve the completed itinerary as a ZIP (markdown + JSON)."""
     itinerary_json, itinerary_md = _lg_get_itinerary(trip_id)
     if not itinerary_json:
         raise HTTPException(status_code=404, detail="Plan not ready — generate a trip first")
@@ -602,25 +607,6 @@ def lg_download_zip(trip_id: str):
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="travel_package.zip"'},
     )
-
-
-@app.get("/api/langgraph/{trip_id}/download/pdf")
-def lg_download_pdf(trip_id: str):
-    itinerary_json, _ = _lg_get_itinerary(trip_id)
-    if not itinerary_json:
-        raise HTTPException(status_code=404, detail="Plan not ready — generate a trip first")
-    try:
-        from ai_travel_agent.api.pdf_generator import generate_pdf
-        pdf_bytes = generate_pdf(itinerary_json)
-        dest = itinerary_json.get("destination", "trip")
-        ascii_dest = str(dest).encode("ascii", errors="ignore").decode("ascii").replace(" ", "_") or "trip"
-        return Response(
-            content=bytes(pdf_bytes),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="itinerary_{ascii_dest}.pdf"'},
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"PDF error: {exc}")
 
 
 # ── PHOTO CACHE ──────────────────────────────────────────────────────────────
@@ -645,6 +631,7 @@ def get_place_photo(q: str) -> dict:
 
 
 def main() -> None:
+    """Run the API with uvicorn (dev entry point, auto-reload)."""
     uvicorn.run("ai_travel_agent.api.server:app", host="0.0.0.0", port=8000, reload=True)
 
 

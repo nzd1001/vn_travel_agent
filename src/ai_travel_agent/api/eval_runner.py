@@ -1,3 +1,4 @@
+"""Automated itinerary/discovery evaluation: structural metrics + a Claude judge."""
 import os
 import json
 import logging
@@ -14,6 +15,8 @@ JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "claude-sonnet-4-6")
 
 
 class JudgeScores(BaseModel):
+    """Structured-output schema for the LLM judge's per-axis scores."""
+
     authenticity: int = Field(ge=1, le=10)
     diversity: int = Field(ge=1, le=10)
     interest_fit: int = Field(ge=1, le=10)
@@ -28,11 +31,13 @@ _ZERO_SCORES = {
 
 
 def _judge_llm():
+    """Construct the Claude judge chat model (temperature 0)."""
     from langchain_anthropic import ChatAnthropic
     return ChatAnthropic(model=JUDGE_MODEL, temperature=0.0)
 
 
 def _run_judge(prompt: str) -> dict:
+    """Invoke the judge on a prompt; return zero scores if the call fails."""
     try:
         llm = _judge_llm().with_structured_output(JudgeScores)
         scores: JudgeScores = llm.invoke(prompt)
@@ -60,6 +65,7 @@ Scoring guide:
 """
 
 def run_automated_eval(itinerary_json: dict, destination: str, days: int, budget: str, preferences: str) -> dict:
+    """Score a finished itinerary: structural metrics + judge axes."""
     structural = compute_structural_metrics(itinerary_json)
 
     prompt = JUDGE_PROMPT.format(
@@ -94,6 +100,7 @@ Scoring guide:
 """
 
 def run_automated_discovery_eval(discovery_json: dict, destination: str, budget: str, preferences: str) -> dict:
+    """Score a pre-HITL discovery result: structural metrics + judge axes."""
     structural = compute_discovery_structural_metrics(discovery_json)
 
     prompt = JUDGE_DISCOVERY_PROMPT.format(

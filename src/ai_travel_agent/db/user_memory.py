@@ -3,35 +3,21 @@
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from ai_travel_agent.db.models import ChatMessage, ChatSession, User
+from ai_travel_agent.db.models import ChatMessage, User
 
 
 def _now() -> datetime:
+    """Current UTC timestamp."""
     return datetime.now(timezone.utc)
 
 
 def _uuid() -> str:
+    """Generate a random UUID string for a new row id."""
     return str(uuid.uuid4())
-
-
-def _embed(text_content: str) -> list[float] | None:
-    """Generate embedding via OpenAI ada-002. Returns None on failure."""
-    try:
-        import os
-        from openai import OpenAI
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        response = client.embeddings.create(
-            model="text-embedding-ada-002",
-            input=text_content,
-        )
-        return response.data[0].embedding
-    except Exception:
-        return None
 
 
 class UserMemoryStore:
@@ -89,6 +75,7 @@ class UserMemoryStore:
         return [{"role": m.role, "content": m.content} for m in rows]
 
     def _get_recent_trips(self, db: Session, user_id: str, limit: int = 5) -> list[dict]:
+        """Return the user's most recent trips (newest first)."""
         rows = db.execute(
             text("""
                 SELECT id, destination, days, start_date, budget, created_at
@@ -110,27 +97,6 @@ class UserMemoryStore:
             }
             for r in rows
         ]
-
-    def _get_place_history(self, db: Session, user_id: str, limit: int = 50) -> dict:
-        rows = db.execute(
-            text("""
-                SELECT place_name, reaction
-                FROM place_interactions
-                WHERE user_id = :uid
-                ORDER BY created_at DESC
-                LIMIT :lim
-            """),
-            {"uid": user_id, "lim": limit},
-        ).fetchall()
-        loved, interested, rejected = [], [], []
-        for place_name, reaction in rows:
-            if reaction == "must_have":
-                loved.append(place_name)
-            elif reaction == "interested":
-                interested.append(place_name)
-            elif reaction == "rejected":
-                rejected.append(place_name)
-        return {"loved": loved, "interested": interested, "rejected": rejected}
 
     # ── WRITE ───────────────────────────────────────────────────────────────
 
@@ -176,35 +142,6 @@ class UserMemoryStore:
         )
         db.commit()
 
-        # Embed trip summary for semantic recall — non-critical
-        try:
-            summary = (
-                f"{days}-day trip to {destination}. "
-                f"Budget: {budget}. "
-                f"Start: {start_date}."
-            )
-            embedding = _embed(summary)
-            if embedding:
-                db.execute(
-                    text("""
-                        INSERT INTO trip_embeddings
-                            (id, trip_id, user_id, text_chunk, embedding, created_at)
-                        VALUES
-                            (:id, :trip_id, :uid, :chunk, CAST(:emb AS vector), :now)
-                    """),
-                    {
-                        "id": _uuid(),
-                        "trip_id": trip_id,
-                        "uid": user_id,
-                        "chunk": summary,
-                        "emb": str(embedding),
-                        "now": _now(),
-                    },
-                )
-                db.commit()
-        except Exception:
-            pass
-
     def save_place_interactions(
         self,
         db: Session,
@@ -218,7 +155,7 @@ class UserMemoryStore:
         """
         Persist HITL card reactions from PreferencePacket.
         preference_packet keys: hotels, activities, attractions — each list of PreferenceEntry dicts.
-        Each entry: {id, name, preference ('must_have'|'interested'|'rejected'), notes}
+        Each entry: {id, name, preference ('must_have'|'interested'|'rejected')}
         discovery_result: full DiscoveryResult dict; used to attach HitlCard features as place_attributes.
         """
         # Build card lookup {card_id: card_dict} from discovery result
@@ -259,7 +196,6 @@ class UserMemoryStore:
                     "name": name,
                     "ptype": place_type,
                     "reaction": reaction,
-                    "notes": entry.get("notes") or "",
                     "attrs": json.dumps(attrs, ensure_ascii=False) if attrs else None,
                     "now": _now(),
                 })
@@ -269,10 +205,10 @@ class UserMemoryStore:
                 text("""
                     INSERT INTO place_interactions
                         (id, user_id, trip_id, destination, place_name,
-                         place_type, reaction, notes, place_attributes, created_at)
+                         place_type, reaction, place_attributes, created_at)
                     VALUES
                         (:id, :uid, :trip_id, :dest, :name,
-                         :ptype, :reaction, :notes,
+                         :ptype, :reaction,
                          CAST(:attrs AS jsonb), :now)
                 """),
                 row,
