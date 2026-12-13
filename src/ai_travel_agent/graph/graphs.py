@@ -5,8 +5,9 @@ from langgraph.types import Send
 from ai_travel_agent.graph.nodes.planners import (
     finalize_node,
     geocode_hotel_node,
+    llm_route_optimizer_node,
     planner_node,
-    restaurant_node,
+    restaurant_candidates_node,
     route_optimizer_node,
     travel_times_node,
 )
@@ -61,12 +62,17 @@ def _route_modification_researchers(state: TravelState) -> str | list[Send]:
     return sends or "hitl_checkpoint"
 
 
-def build_travel_graph() -> StateGraph:
+def build_travel_graph(optimizer: str = "optw") -> StateGraph:
     """Build the main travel planning StateGraph (uncompiled).
+
+    `optimizer`: "optw" (default — OR-Tools OP-TW solver) or "llm" (ablation —
+    an LLM performs select+order+schedule). Only the `route_optimizer` node
+    differs; the rest of the pipeline is identical.
 
     Call .compile(checkpointer=cp) on the result before using.
     """
     g = StateGraph(TravelState)
+    optimizer_node = llm_route_optimizer_node if optimizer == "llm" else route_optimizer_node
 
     g.add_node("context_extractor",     context_extractor_node)
     g.add_node("hotel_researcher",      hotel_researcher_node)
@@ -76,8 +82,8 @@ def build_travel_graph() -> StateGraph:
     g.add_node("hitl_checkpoint",       hitl_checkpoint_node)
     g.add_node("hitl_modification_router", hitl_modification_router_node)
     g.add_node("geocode_hotel",         geocode_hotel_node)
-    g.add_node("route_optimizer",       route_optimizer_node)
-    g.add_node("restaurant",            restaurant_node)
+    g.add_node("restaurant_candidates", restaurant_candidates_node)
+    g.add_node("route_optimizer",       optimizer_node)
     g.add_node("travel_times",          travel_times_node)
     g.add_node("planner",               planner_node)
     g.add_node("finalize",              finalize_node)
@@ -98,10 +104,10 @@ def build_travel_graph() -> StateGraph:
         "hitl_modification_router", _route_modification_researchers,
         ["hotel_researcher", "activity_researcher", "hitl_checkpoint"],
     )
-    g.add_edge("geocode_hotel",     "route_optimizer")
-    g.add_edge("route_optimizer",   "restaurant")
-    g.add_edge("restaurant",      "travel_times")
-    g.add_edge("travel_times",    "planner")
+    g.add_edge("geocode_hotel",         "restaurant_candidates")
+    g.add_edge("restaurant_candidates", "route_optimizer")
+    g.add_edge("route_optimizer",       "travel_times")
+    g.add_edge("travel_times",          "planner")
     g.add_edge("planner",         "finalize")
     g.add_edge("finalize",        END)
 

@@ -38,6 +38,8 @@ class TravelState(TypedDict):
     hotel_lng: float
     route_backbone: dict
     evening_pool: list
+    meal_candidates: dict   # {"lunch": [card...], "dinner": [card...]} searched before OP-TW
+    optw_diagnostics: dict  # {selected, dropped, total_utility, meals_selected}
     restaurant_result: str
     itinerary_json: dict
     itinerary_md: str

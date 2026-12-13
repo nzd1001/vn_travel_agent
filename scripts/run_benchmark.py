@@ -15,12 +15,21 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from ai_travel_agent.api.eval_runner import run_automated_eval, run_automated_discovery_eval, JUDGE_MODEL
 from ai_travel_agent.api.eval_grounding import compute_grounding_metrics
+from ai_travel_agent.api.eval_optimization import (
+    compute_optimization_metrics,
+    constraint_satisfaction,
+    preference_adherence,
+    travel_efficiency,
+)
 from ai_travel_agent.graph.graphs import build_travel_graph
 from ai_travel_agent.graph.nodes import synthesizer as synth_mod
 from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, run_react_loop
 from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool
 from ai_travel_agent.api.orchestrator_models import TaskPacket, PreferencePacket, DiscoveryResult
 from ai_travel_agent.api.itinerary_schema import ItineraryJSON
+
+LAST_PACKET: dict = {}
+
 
 def mock_interrupt(value):
     print("Mocking langgraph interrupt for automated benchmark.")
@@ -37,6 +46,8 @@ def mock_interrupt(value):
     # Single merged "things to do" category — attractions arrive empty.
     for a in value.get("activities", [])[:4]:
         packet["activities"].append({"id": a["id"], "name": a["name"], "preference": "interested", "notes": ""})
+    LAST_PACKET.clear()
+    LAST_PACKET.update(packet)
     return packet
 
 # synthesizer.py does `from langgraph.types import interrupt`, binding its own
@@ -131,106 +142,71 @@ async def run_baseline_a(test_case, callbacks=None):
             config=config,
         )
         latency = time.time() - start_time
-        return result.model_dump(), {}, latency
+        return result.model_dump(), {}, {}, {}, latency
     except Exception as e:
         print(f"Baseline A failed: {e}")
-        return {}, {}, time.time() - start_time
+        return {}, {}, {}, {}, time.time() - start_time
 
 
-async def run_baseline_b(test_case, callbacks=None):
-    """LLM + search-tool baseline: GPT-4o with the SAME SerpAPI Maps search tool
-    the proposed system's researcher uses, in a ReAct loop, then structured
-    extraction. Controls for data access — isolates the architecture contribution.
+async def _run_pipeline(test_case, optimizer: str, callbacks=None):
+    """Run the full LangGraph pipeline with the chosen optimizer ("optw" or "llm"),
+    auto-resolving HITL via the mocked interrupt. Captures itinerary, discovery,
+    optw diagnostics, and the route backbone.
+
+    Returns: (itinerary_json, discovery_result, optw_diagnostics, route_backbone, latency)
     """
-    print(f"Running Baseline B for {test_case['id']}...")
-    llm = ChatOpenAI(model="gpt-4o", temperature=0.2)
-    bound_llm, tool_map = bind_crewai_tools(llm, [SerpApiMapsSearchTool()])
-    config = {"callbacks": callbacks} if callbacks else None
-
-    system_prompt = (
-        "You are a professional travel agent with access to Google Maps search. "
-        "Research real places (attractions, restaurants, hotels) with the search tool "
-        "before composing the itinerary — include their real names, addresses, GPS "
-        "coordinates and ratings. Create a highly detailed travel itinerary. "
-        "Strictly adhere to geographic feasibility and realistic transition times. "
-        "Do not invent places you did not find."
-    )
-    messages = [SystemMessage(content=system_prompt), HumanMessage(content=_trip_prompt(test_case))]
-
-    start_time = time.time()
-    try:
-        draft = await run_react_loop(bound_llm, messages, tool_map, max_iterations=10, config=config)
-        llm_structured = llm.with_structured_output(ItineraryJSON)
-        result = await llm_structured.ainvoke(
-            [
-                SystemMessage(content=(
-                    "Convert the following itinerary draft into the structured schema. "
-                    "Preserve all place names, coordinates, addresses, costs and travel notes exactly."
-                )),
-                HumanMessage(content=draft),
-            ],
-            config=config,
-        )
-        latency = time.time() - start_time
-        return result.model_dump(), {}, latency
-    except Exception as e:
-        print(f"Baseline B failed: {e}")
-        return {}, {}, time.time() - start_time
-
-
-async def run_proposed_system(test_case, callbacks=None):
-    """Invokes the LangGraph Proposed System, passing a mock PreferencePacket to bypass the HITL checkpoint."""
-    print(f"Running Proposed System for {test_case['id']}...")
-    # Get the graph WITHOUT the DB checkpointer so we can manually send the state through.
-    graph = build_travel_graph().compile()
+    graph = build_travel_graph(optimizer=optimizer).compile()
 
     task_packet = TaskPacket(
-        destination=test_case["destination"],
-        days=test_case["days"],
-        budget=test_case["budget"],
-        start_date=test_case["start_date"],
-        people=test_case.get("people"),
-        travel_with=test_case.get("travel_with"),
-        interests=test_case.get("interests"),
-        accommodation=test_case.get("accommodation"),
-        special_requests=test_case.get("special_requests"),
-        origin_city=test_case.get("origin_city"),
-        transport=test_case.get("transport"),
+        destination=test_case["destination"], days=test_case["days"], budget=test_case["budget"],
+        start_date=test_case["start_date"], people=test_case.get("people"),
+        travel_with=test_case.get("travel_with"), interests=test_case.get("interests"),
+        accommodation=test_case.get("accommodation"), special_requests=test_case.get("special_requests"),
+        origin_city=test_case.get("origin_city"), transport=test_case.get("transport"),
         trip_type=test_case.get("trip_type"),
     )
-
-    state = {
-        "task_packet": task_packet.model_dump(),
-        "user_id": None,
-        "trip_id": test_case["id"]
-    }
-
-    config = {"configurable": {"thread_id": test_case["id"]}}
+    state = {"task_packet": task_packet.model_dump(), "user_id": None, "trip_id": test_case["id"]}
+    config = {"configurable": {"thread_id": f"{test_case['id']}_{optimizer}"}}
     if callbacks:
         config["callbacks"] = callbacks
 
-    final_itinerary = {}
-    discovery_captured = {}
+    final_itinerary, discovery_captured, optw_diag, backbone = {}, {}, {}, {}
     start_time = time.time()
-
     try:
-        # Overwrite on every sighting — the last snapshot is the enriched one
-        # (hitl_checkpoint_node fills google_maps_url/lat right before interrupt()).
         async for output in graph.astream(state, config=config, stream_mode="values"):
             if "discovery_result" in output:
                 discovery_captured = output["discovery_result"]
+            if "optw_diagnostics" in output:
+                optw_diag = output["optw_diagnostics"]
+            if output.get("route_backbone"):
+                backbone = output["route_backbone"]
             final_itinerary = output.get("itinerary_json", {})
     except Exception as e:
-        print(f"Proposed System execution failed for {test_case['id']}: {e}")
+        print(f"Pipeline ({optimizer}) failed for {test_case['id']}: {e}")
 
-    latency = time.time() - start_time
+    return final_itinerary, discovery_captured, optw_diag, backbone, time.time() - start_time
 
-    return final_itinerary, discovery_captured, latency
 
+async def run_ablation(test_case, callbacks=None):
+    """ABLATION (Baseline B): full pipeline with the OP-TW solver replaced by an LLM
+    that selects/orders/schedules the same candidate pool. Isolates the optimizer."""
+    print(f"Running Baseline B (LLM-ordering) for {test_case['id']}...")
+    return await _run_pipeline(test_case, optimizer="llm", callbacks=callbacks)
+
+
+async def run_proposed_system(test_case, callbacks=None):
+    """Full LangGraph pipeline with the OP-TW solver, auto-resolving HITL."""
+    print(f"Running Proposed System for {test_case['id']}...")
+    return await _run_pipeline(test_case, optimizer="optw", callbacks=callbacks)
+
+
+# Pipeline conditions (produce a route_backbone + optw_diagnostics) — get the
+# deterministic optimizer metrics. Baseline A does not.
+_PIPELINE_CONDITIONS = {"Baseline B (LLM-ordering)", "Proposed System"}
 
 CONDITIONS = [
     ("Baseline A", run_baseline_a),
-    ("Baseline B", run_baseline_b),
+    ("Baseline B (LLM-ordering)", run_ablation),
     ("Proposed System", run_proposed_system),
 ]
 
@@ -241,6 +217,7 @@ FIELDNAMES = [
     "coverage", "density", "completeness", "avg_travel_min", "avg_travel_km",
     "grounding_rate", "coord_err_km", "travel_realism_pct", "n_places_checked",
     "total_tokens", "est_cost_usd", "tool_calls",
+    "total_utility", "constraint_satisfaction", "travel_efficiency", "pref_adherence", "tw_violation_rate", "n_meals",
     "authenticity", "diversity", "interest_fit", "overall_judge", "rationale", "judge_model",
 ]
 
@@ -259,7 +236,8 @@ def _zeroed_metric_columns() -> dict:
 
 
 def _row(tc, condition, run_idx, status, latency, disc=None, structural=None,
-         judge=None, disc_judge=None, grounding=None, efficiency=None, judge_model=""):
+         judge=None, disc_judge=None, grounding=None, efficiency=None, judge_model="",
+         optw=None):
     row = {
         "id": tc["id"], "destination": tc["destination"], "condition": condition,
         "run": run_idx, "status": status, "days": tc["days"],
@@ -314,6 +292,15 @@ def _row(tc, condition, run_idx, status, latency, disc=None, structural=None,
             "rationale": judge.get("rationale", ""),
             "judge_model": judge_model,
         })
+    if optw is not None:
+        row.update({
+            "total_utility": optw.get("total_utility", 0),
+            "constraint_satisfaction": optw.get("constraint_satisfaction", 0),
+            "travel_efficiency": optw.get("travel_efficiency", 0),
+            "pref_adherence": optw.get("pref_adherence", 0),
+            "tw_violation_rate": optw.get("tw_violation_rate", 0),
+            "n_meals": optw.get("n_meals", 0),
+        })
     return row
 
 
@@ -357,7 +344,7 @@ async def main():
 
                 for cond_name, runner in conditions:
                     cb = BenchmarkCallback()
-                    out, disc, lat = await runner(tc, callbacks=[cb])
+                    out, disc, optw_diag, backbone, lat = await runner(tc, callbacks=[cb])
 
                     if not out:
                         writer.writerow(_row(tc, cond_name, run_idx, "error", lat, efficiency=cb))
@@ -378,6 +365,14 @@ async def main():
                         eval_disc = run_automated_discovery_eval(disc, tc["destination"], tc["budget"], tc["interests"])
                         kwargs["disc"] = eval_disc["structural"]
                         kwargs["disc_judge"] = eval_disc["judge"]
+                    if cond_name in _PIPELINE_CONDITIONS:
+                        optw_metrics = compute_optimization_metrics(out, optw_diag)
+                        optw_metrics["pref_adherence"] = preference_adherence(out, LAST_PACKET)
+                        optw_metrics["constraint_satisfaction"] = constraint_satisfaction(
+                            backbone, tc.get("trip_type") or "full_days"
+                        )
+                        optw_metrics["travel_efficiency"] = travel_efficiency(backbone)
+                        kwargs["optw"] = optw_metrics
 
                     writer.writerow(_row(tc, cond_name, run_idx, "ok", lat, **kwargs))
                     csv_file.flush()

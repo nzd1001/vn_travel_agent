@@ -27,7 +27,7 @@ async def test_graph_has_expected_nodes():
         "hotel_researcher", "activity_researcher",
         "transport_researcher", "synthesizer", "hitl_checkpoint",
         "hitl_modification_router",
-        "geocode_hotel", "route_optimizer", "restaurant", "travel_times", "planner", "finalize",
+        "geocode_hotel", "restaurant_candidates", "route_optimizer", "travel_times", "planner", "finalize",
     ]:
         assert expected in nodes, f"Missing node: {expected}"
 
