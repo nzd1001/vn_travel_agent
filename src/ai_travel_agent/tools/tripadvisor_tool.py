@@ -96,6 +96,7 @@ class TripAdvisorSearchTool(BaseTool):
         language: str = "vn",
         timeout: int = 20,
     ) -> str:
+        """Search TripAdvisor locations by query; return matching places as text."""
         client = TripAdvisorApiClient()
         data = client.get_json(
             "location/search",
@@ -141,6 +142,7 @@ class TripAdvisorDetailsTool(BaseTool):
     args_schema: Type[BaseModel] = TripAdvisorDetailsInput
 
     def _run(self, location_id: str, language: str = "vi", timeout: int = 20) -> str:
+        """Fetch full TripAdvisor details for a location id; return as text."""
         client = TripAdvisorApiClient()
         try:
             data = client.get_json(
@@ -192,6 +194,7 @@ class TripAdvisorReviewsTool(BaseTool):
     args_schema: Type[BaseModel] = TripAdvisorReviewsInput
 
     def _run(self, location_id: str, language: str = "vi", timeout: int = 20) -> str:
+        """Fetch recent TripAdvisor reviews for a location id; return as text."""
         client = TripAdvisorApiClient()
         try:
             data = client.get_json(
@@ -238,6 +241,7 @@ class TripAdvisorPhotosTool(BaseTool):
     args_schema: Type[BaseModel] = TripAdvisorPhotosInput
 
     def _run(self, location_id: str, language: str = "en", timeout: int = 20) -> str:
+        """Fetch TripAdvisor photos for a location id; return photo URLs as text."""
         client = TripAdvisorApiClient()
         try:
             data = client.get_json(

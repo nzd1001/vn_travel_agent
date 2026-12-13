@@ -9,8 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from ai_travel_agent.db.database import SessionLocal
-from ai_travel_agent.db.dkb_constants import ATTRACTION_TAGS, CANONICAL_DESTINATIONS, CUISINE_TAGS
-from ai_travel_agent.db.dkb_store import _ascii
+from ai_travel_agent.db.dkb_constants import ATTRACTION_TAGS, CANONICAL_DESTINATIONS, CUISINE_TAGS, _ascii
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +41,7 @@ class DestinationAttractionsSearchTool(BaseTool):
     args_schema: Type[BaseModel] = DKBSearchInput
 
     def _run(self, destination: str, tags: list[str] = []) -> str:
+        """Query the curated attractions KB for a destination, optionally tag-filtered."""
         try:
             db = SessionLocal()
             try:
@@ -90,6 +90,7 @@ class DestinationCuisineSearchTool(BaseTool):
     args_schema: Type[BaseModel] = DKBSearchInput
 
     def _run(self, destination: str, tags: list[str] = []) -> str:
+        """Query the curated cuisine KB for a destination, optionally tag-filtered."""
         try:
             db = SessionLocal()
             try:

@@ -1,35 +1,37 @@
 /* ================================================
-   DESIGN TOKENS — Indochine Noir
+   DESIGN TOKENS — Lantern Paper
+   Bright warm-paper surfaces, projector-grade contrast;
+   gold identity carried over from the brand.
    ================================================ */
 :root {
   /* Backgrounds */
-  --bg:        #080a10;
-  --surface:   #0f1219;
-  --surface-2: #161b27;
-  --surface-3: #1e2436;
+  --bg:        #f6f1e7;
+  --surface:   #fdfbf6;
+  --surface-2: #f0e9da;
+  --surface-3: #e6dcc7;
 
   /* Borders */
-  --border:   rgba(255,255,255,0.06);
-  --border-2: rgba(255,255,255,0.11);
+  --border:   rgba(74,58,24,0.16);
+  --border-2: rgba(74,58,24,0.28);
 
-  /* Gold accent — Vietnamese lantern warmth */
-  --gold:      #c9983e;
-  --gold-light:#e0b35c;
-  --gold-dim:  rgba(201,152,62,0.13);
-  --gold-glow: rgba(201,152,62,0.28);
+  /* Gold accent — Vietnamese lantern warmth, deepened for light surfaces */
+  --gold:      #8f6812;
+  --gold-light:#74520a;
+  --gold-dim:  rgba(143,104,18,0.12);
+  --gold-glow: rgba(143,104,18,0.22);
 
   /* Jade accent */
-  --jade:      #2d7a62;
-  --jade-dim:  rgba(45,122,98,0.12);
+  --jade:      #1f6a52;
+  --jade-dim:  rgba(31,106,82,0.11);
 
   /* Text */
-  --text:       #ece7de;
-  --text-muted: #7a8699;
-  --text-faint: #3d4860;
+  --text:       #292213;
+  --text-muted: #675e49;
+  --text-faint: #97906d;
 
   /* Danger */
-  --danger:     #bf4a4a;
-  --danger-dim: rgba(191,74,74,0.12);
+  --danger:     #a83434;
+  --danger-dim: rgba(168,52,52,0.10);
 
   /* Typography */
   --font-display: 'Cormorant Garamond', 'Georgia', serif;
@@ -51,7 +53,7 @@
    ================================================ */
 .btn-primary {
   background: var(--gold);
-  color: #080a10;
+  color: #fdfbf6;
   border: none;
   padding: 11px 28px;
   border-radius: var(--radius-full);
@@ -151,8 +153,8 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(ellipse 70% 50% at 20% 10%, rgba(201,152,62,0.07) 0%, transparent 60%),
-    radial-gradient(ellipse 50% 60% at 80% 85%, rgba(45,122,98,0.05) 0%, transparent 60%),
+    radial-gradient(ellipse 70% 50% at 20% 10%, rgba(143,104,18,0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 50% 60% at 80% 85%, rgba(31,106,82,0.05) 0%, transparent 60%),
     var(--bg);
 }
 
@@ -324,7 +326,7 @@
   padding: 3px 10px;
   border-radius: var(--radius-full);
   flex-shrink: 0;
-  border: 1px solid rgba(201,152,62,0.18);
+  border: 1px solid rgba(143,104,18,0.18);
 }
 
 .trip-card__delete {
@@ -345,7 +347,7 @@
 .trip-card__delete:hover {
   background: var(--danger-dim);
   color: var(--danger);
-  border-color: rgba(191,74,74,0.22);
+  border-color: rgba(168,52,52,0.22);
 }
 
 .trip-card__origin {
@@ -391,7 +393,7 @@
   position: absolute;
   bottom: -1px; left: 0; right: 0;
   height: 1px;
-  background: linear-gradient(90deg, rgba(201,152,62,0.3) 0%, transparent 60%);
+  background: linear-gradient(90deg, rgba(143,104,18,0.3) 0%, transparent 60%);
   pointer-events: none;
 }
 
@@ -416,7 +418,7 @@
   letter-spacing: 0.5px;
   color: var(--gold);
   background: var(--gold-dim);
-  border: 1px solid rgba(201,152,62,0.2);
+  border: 1px solid rgba(143,104,18,0.2);
   padding: 4px 12px;
   border-radius: var(--radius-full);
 }
@@ -497,7 +499,7 @@
   width: 28px; height: 28px;
   border-radius: var(--radius-full);
   background: var(--gold-dim);
-  border: 1px solid rgba(201,152,62,0.22);
+  border: 1px solid rgba(143,104,18,0.22);
   display: flex;
   align-items: center; justify-content: center;
   font-size: 0.8rem;
@@ -542,8 +544,8 @@
 }
 
 .message--user .message__bubble {
-  background: linear-gradient(135deg, var(--gold) 0%, #b8842e 100%);
-  color: #080a10;
+  background: linear-gradient(135deg, var(--gold) 0%, #6f5006 100%);
+  color: #fdfbf6;
   border-bottom-right-radius: 3px;
   font-weight: 500;
 }
@@ -594,7 +596,7 @@
 .confirm-bar {
   padding: 14px 22px;
   background: var(--gold-dim);
-  border-top: 1px solid rgba(201,152,62,0.18);
+  border-top: 1px solid rgba(143,104,18,0.18);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -629,7 +631,7 @@
   line-height: 1.5;
   transition: border-color var(--t);
 }
-.chat-input__field:focus      { border-color: rgba(201,152,62,0.5); }
+.chat-input__field:focus      { border-color: rgba(143,104,18,0.5); }
 .chat-input__field::placeholder { color: var(--text-faint); }
 
 .chat-input__send {
@@ -678,7 +680,7 @@
   position: absolute;
   bottom: -1px; left: 0; right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(201,152,62,0.25), transparent);
+  background: linear-gradient(90deg, transparent, rgba(143,104,18,0.25), transparent);
 }
 
 .plan-toolbar h2 {
@@ -897,7 +899,7 @@
   width: 28px; height: 28px;
   border-radius: 50%;
   background: var(--gold-dim);
-  border: 1px solid rgba(201,152,62,0.3);
+  border: 1px solid rgba(143,104,18,0.3);
   color: var(--gold);
   font-size: 0.75rem;
   font-weight: 600;
@@ -951,8 +953,8 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(ellipse 60% 55% at 15% 15%, rgba(201,152,62,0.08) 0%, transparent 65%),
-    radial-gradient(ellipse 50% 50% at 85% 85%, rgba(45,122,98,0.06) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 55% at 15% 15%, rgba(143,104,18,0.08) 0%, transparent 65%),
+    radial-gradient(ellipse 50% 50% at 85% 85%, rgba(31,106,82,0.06) 0%, transparent 60%),
     var(--bg);
   padding: 40px 24px;
 }
@@ -978,12 +980,12 @@
 .login-orb--gold {
   width: 360px; height: 360px;
   top: -80px; left: -60px;
-  background: radial-gradient(circle, rgba(201,152,62,0.12) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(143,104,18,0.12) 0%, transparent 70%);
 }
 .login-orb--jade {
   width: 300px; height: 300px;
   bottom: -60px; right: -40px;
-  background: radial-gradient(circle, rgba(45,122,98,0.09) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(31,106,82,0.09) 0%, transparent 70%);
   animation-delay: -4s;
 }
 @keyframes orbFloat {
@@ -1087,10 +1089,10 @@
 .login-ornament__line {
   flex: 1;
   height: 1px;
-  background: linear-gradient(to right, transparent, rgba(201,152,62,0.35));
+  background: linear-gradient(to right, transparent, rgba(143,104,18,0.35));
 }
 .login-ornament__line:last-child {
-  background: linear-gradient(to left, transparent, rgba(201,152,62,0.35));
+  background: linear-gradient(to left, transparent, rgba(143,104,18,0.35));
 }
 .login-ornament__diamond {
   width: 6px; height: 6px;
@@ -1138,7 +1140,7 @@
 .login-tab--active {
   background: var(--gold-dim);
   color: var(--gold-light);
-  border: 1px solid rgba(201,152,62,0.25);
+  border: 1px solid rgba(143,104,18,0.25);
 }
 
 /* Form */
@@ -1176,8 +1178,8 @@
   transition: border-color var(--t), box-shadow var(--t);
 }
 .login-input:focus {
-  border-color: rgba(201,152,62,0.5);
-  box-shadow: 0 0 0 3px rgba(201,152,62,0.08);
+  border-color: rgba(143,104,18,0.5);
+  box-shadow: 0 0 0 3px rgba(143,104,18,0.08);
 }
 .login-input::placeholder { color: var(--text-faint); }
 
@@ -1186,7 +1188,7 @@
   font-size: 0.8rem;
   color: var(--danger);
   background: var(--danger-dim);
-  border: 1px solid rgba(191,74,74,0.2);
+  border: 1px solid rgba(168,52,52,0.2);
   border-radius: var(--radius-sm);
   padding: 8px 12px;
   text-align: left;
@@ -1204,8 +1206,8 @@
 .login-submit__spinner {
   display: inline-block;
   width: 16px; height: 16px;
-  border: 2px solid rgba(8,10,16,0.3);
-  border-top-color: #080a10;
+  border: 2px solid rgba(253,251,246,0.35);
+  border-top-color: #fdfbf6;
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }

@@ -26,6 +26,7 @@ class BookingApiClient:
         self.api_key = os.getenv("RAPID_API_KEY", "").strip()
 
     def _validate_key(self) -> None:
+        """Raise if the RapidAPI key is missing."""
         if not self.api_key:
             raise ValueError(
                 "Missing RapidAPI key. Set RAPID_API_KEY in .env"
@@ -92,6 +93,7 @@ class BookingSearchLocationsTool(BaseTool):
     args_schema: Type[BaseModel] = BookingSearchLocationsInput
 
     def _run(self, name: str, locale: str = "en-gb", timeout: int = 20) -> str:
+        """Resolve a city/place name to Booking.com dest_id candidates."""
         client = BookingApiClient()
         data = client.get_json(
             "v1/hotels/locations",
@@ -174,6 +176,7 @@ class BookingSearchHotelsTool(BaseTool):
         page_number: int = 0,
         timeout: int = 30,
     ) -> str:
+        """Search hotels for a destination and date range; return a text summary."""
         client = BookingApiClient()
         params: dict = {
             "dest_id": dest_id,
@@ -249,6 +252,7 @@ class BookingHotelDetailsTool(BaseTool):
         locale: str = "en-gb",
         timeout: int = 20,
     ) -> str:
+        """Fetch full details for one hotel; return a text summary."""
         client = BookingApiClient()
         data = client.get_json(
             "v2/hotels/details",

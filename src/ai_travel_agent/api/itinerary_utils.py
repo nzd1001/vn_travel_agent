@@ -15,6 +15,7 @@ def extract_day_section(itinerary: str, day: int) -> tuple[str, int, int]:
 
 
 def itinerary_json_to_markdown(data: dict) -> str:
+    """Render a structured itinerary dict as a downloadable markdown document."""
     lines = [f"# Travel Itinerary: {data.get('destination', '')}", ""]
     acc = data.get("accommodation")
     if acc:

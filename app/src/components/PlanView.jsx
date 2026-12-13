@@ -1,6 +1,6 @@
 import ItineraryView from './ItineraryView';
 import MapView from './MapView';
-import { getDownloadUrl, getPdfUrl } from '../utils/api';
+import { getDownloadUrl } from '../utils/api';
 
 export default function PlanView({ itinerary, itineraryJson, planStatus, modifyStatus, tripId, destination, days }) {
   if (planStatus) {
@@ -32,18 +32,10 @@ export default function PlanView({ itinerary, itineraryJson, planStatus, modifyS
         </h2>
         <div style={{ display: 'flex', gap: 8 }}>
           <a
-            href={getPdfUrl(tripId)}
-            download={`itinerary_${destination || 'trip'}.pdf`}
-            className="btn-primary"
-            style={{ fontSize: '0.8rem', padding: '8px 18px' }}
-          >
-            ↓ PDF
-          </a>
-          <a
             href={getDownloadUrl(tripId)}
             download="travel_package.zip"
-            className="btn-secondary"
-            style={{ fontSize: '0.8rem', padding: '8px 14px' }}
+            className="btn-primary"
+            style={{ fontSize: '0.8rem', padding: '8px 18px' }}
           >
             ↓ ZIP
           </a>

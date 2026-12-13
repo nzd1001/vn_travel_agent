@@ -1,17 +1,11 @@
-TTL_BY_CATEGORY: dict[str, int] = {
-    "cuisine":              180,
-    "attractions":          90,
-    "tips":                 90,
-    "transport":            60,
-    "specific_restaurants": 7,
-    "specific_hotels":      3,
-    "weather_patterns":     180,
-}
+"""Constants + shared helpers for the curated `attractions`/`cuisines` knowledge base."""
+import unicodedata
 
-CATEGORIES = list(TTL_BY_CATEGORY.keys())
 
-# Minimum cosine similarity score to use a semantic search result
-SEMANTIC_SCORE_THRESHOLD = 0.75
+def _ascii(s: str) -> str:
+    """Normalize to ASCII so 'Hà Nội' matches stored 'Ha Noi'."""
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
 
 # Fixed tag vocabularies for the `attractions` and `cuisines` tables.
 ATTRACTION_TAGS: list[str] = [

@@ -6,6 +6,7 @@ from pathlib import Path
 
 @lru_cache(maxsize=1)
 def _load_agents_config() -> dict:
+    """Load and cache the agents.yaml config (role/goal/backstory/llm per agent)."""
     path = Path(__file__).parent.parent / "config" / "agents.yaml"
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)

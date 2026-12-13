@@ -9,9 +9,7 @@ const REACTIONS = [
 
 // ── Hotel card — single-select (radio style) ─────────────────────────────────
 
-function HotelCard({ card, selected, note, onSelect, onNote }) {
-  const [notesOpen, setNotesOpen] = useState(false);
-
+function HotelCard({ card, selected, onSelect }) {
   return (
     <div
       className={`hitl-card hitl-card--hotel ${selected ? 'hitl-card--must_have' : ''}`}
@@ -51,33 +49,13 @@ function HotelCard({ card, selected, note, onSelect, onNote }) {
           View details ↗
         </a>
       )}
-
-      <button
-        className="hitl-card__notes-toggle"
-        onClick={e => { e.stopPropagation(); setNotesOpen(o => !o); }}
-      >
-        {notesOpen ? '▾' : '▸'} {note ? 'Edit note' : 'Add note'}
-      </button>
-
-      {notesOpen && (
-        <textarea
-          className="hitl-card__notes"
-          placeholder="Any specific preferences about this hotel…"
-          value={note ?? ''}
-          onChange={e => { e.stopPropagation(); onNote(card.id, e.target.value); }}
-          onClick={e => e.stopPropagation()}
-          rows={2}
-        />
-      )}
     </div>
   );
 }
 
 // ── Activity / Attraction card — multi-react ──────────────────────────────────
 
-function HitlCard({ card, selection, onReact, onNote }) {
-  const [notesOpen, setNotesOpen] = useState(false);
-
+function HitlCard({ card, selection, onReact }) {
   return (
     <div className={`hitl-card ${selection?.preference ? `hitl-card--${selection.preference}` : ''}`}>
       {card.photo_url && (
@@ -133,27 +111,13 @@ function HitlCard({ card, selection, onReact, onNote }) {
           </button>
         ))}
       </div>
-
-      <button className="hitl-card__notes-toggle" onClick={() => setNotesOpen(o => !o)}>
-        {notesOpen ? '▾' : '▸'} {selection?.notes ? 'Edit note' : 'Add note'}
-      </button>
-
-      {notesOpen && (
-        <textarea
-          className="hitl-card__notes"
-          placeholder="Any specific preferences…"
-          value={selection?.notes ?? ''}
-          onChange={e => onNote(card.id, e.target.value)}
-          rows={2}
-        />
-      )}
     </div>
   );
 }
 
 // ── Hotel panel — single-select ───────────────────────────────────────────────
 
-function HotelPanel({ hotels, selectedId, hotelNotes, onSelect, onNote }) {
+function HotelPanel({ hotels, selectedId, onSelect }) {
   return (
     <section className="hitl-panel">
       <div className="hitl-panel__header">
@@ -169,9 +133,7 @@ function HotelPanel({ hotels, selectedId, hotelNotes, onSelect, onNote }) {
               key={card.id}
               card={card}
               selected={selectedId === card.id}
-              note={hotelNotes[card.id]}
               onSelect={onSelect}
-              onNote={onNote}
             />
           ))
         }
@@ -182,7 +144,7 @@ function HotelPanel({ hotels, selectedId, hotelNotes, onSelect, onNote }) {
 
 // ── Activity / Attraction panel — multi-react ─────────────────────────────────
 
-function HitlPanel({ title, icon, cards, selections, onReact, onNote, twoRows = false }) {
+function HitlPanel({ title, icon, cards, selections, onReact, twoRows = false }) {
   const selCount = cards.filter(c => selections[c.id]?.preference).length;
   return (
     <section className="hitl-panel">
@@ -200,7 +162,6 @@ function HitlPanel({ title, icon, cards, selections, onReact, onNote, twoRows = 
               card={card}
               selection={selections[card.id]}
               onReact={onReact}
-              onNote={onNote}
             />
           ))
         }
@@ -221,7 +182,7 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
   const prevByName = useMemo(() => {
     const map = {};
     [...(previousPreferences?.activities ?? []), ...(previousPreferences?.attractions ?? [])].forEach(e => {
-      map[e.name.trim().toLowerCase()] = { preference: e.preference, notes: e.notes ?? '' };
+      map[e.name.trim().toLowerCase()] = { preference: e.preference };
     });
     return map;
   }, [previousPreferences]);
@@ -232,12 +193,6 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
     const match = hotels.find(h => h.name.trim().toLowerCase() === prevHotel.name.trim().toLowerCase());
     return match?.id ?? null;
   });
-  const [hotelNotes, setHotelNotes] = useState(() => {
-    const prevHotel = previousPreferences?.hotels?.[0];
-    if (!prevHotel?.notes) return {};
-    const match = hotels.find(h => h.name.trim().toLowerCase() === prevHotel.name.trim().toLowerCase());
-    return match ? { [match.id]: prevHotel.notes } : {};
-  });
   const [generalNotes, setGeneralNotes] = useState('');
 
   const initialSelections = useMemo(() => {
@@ -245,9 +200,9 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
     thingsToDo.forEach(card => {
       const prev = prevByName[card.name.trim().toLowerCase()];
       if (prev?.preference) {
-        init[card.id] = { preference: prev.preference, notes: prev.notes };
+        init[card.id] = { preference: prev.preference };
       } else if (card.is_must_have) {
-        init[card.id] = { preference: 'must_have', notes: '' };
+        init[card.id] = { preference: 'must_have' };
       }
     });
     return init;
@@ -259,23 +214,12 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
     setSelectedHotelId(prev => prev === id ? null : id);
   }, []);
 
-  const handleHotelNote = useCallback((id, note) => {
-    setHotelNotes(prev => ({ ...prev, [id]: note }));
-  }, []);
-
   const handleReact = useCallback((cardId, reaction) => {
     setSelections(prev => {
       const current = prev[cardId]?.preference;
       const newPref = current === reaction ? null : reaction;
-      return { ...prev, [cardId]: { ...prev[cardId], preference: newPref, notes: prev[cardId]?.notes ?? '' } };
+      return { ...prev, [cardId]: { preference: newPref } };
     });
-  }, []);
-
-  const handleNote = useCallback((cardId, note) => {
-    setSelections(prev => ({
-      ...prev,
-      [cardId]: { ...prev[cardId], notes: note, preference: prev[cardId]?.preference ?? null },
-    }));
   }, []);
 
   const hotelMet  = hotels.length === 0 || selectedHotelId !== null;
@@ -285,7 +229,7 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
   const buildPacket = () => {
     const chosenHotel = hotels.find(h => h.id === selectedHotelId);
     const hotelEntries = chosenHotel
-      ? [{ id: chosenHotel.id, name: chosenHotel.name, preference: 'must_have', notes: hotelNotes[chosenHotel.id] ?? '' }]
+      ? [{ id: chosenHotel.id, name: chosenHotel.name, preference: 'must_have' }]
       : [];
 
     const buildEntries = (cards) =>
@@ -295,7 +239,6 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
           id: c.id,
           name: c.name,
           preference: selections[c.id].preference,
-          notes: selections[c.id]?.notes ?? '',
         }));
 
     return {
@@ -339,9 +282,7 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
       <HotelPanel
         hotels={hotels}
         selectedId={selectedHotelId}
-        hotelNotes={hotelNotes}
         onSelect={handleHotelSelect}
-        onNote={handleHotelNote}
       />
       <HitlPanel
         title="Things to do"
@@ -349,7 +290,6 @@ export default function HITLCheckpoint({ discoveryResult, onSubmit, isSubmitting
         cards={thingsToDo}
         selections={selections}
         onReact={handleReact}
-        onNote={handleNote}
         twoRows
       />
 

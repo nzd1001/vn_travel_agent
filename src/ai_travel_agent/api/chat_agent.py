@@ -1,3 +1,5 @@
+"""GPT-based chat assistant 'Hành Trình AI': collects trip details, then confirms
+the trip is ready to plan or requests a post-plan modification via tool calls."""
 import json
 import os
 from datetime import date
@@ -50,9 +52,13 @@ Collect through natural conversation (ask 1-2 things at a time):
     Ask naturally: "How are you planning to get there — by plane, car, bus, or train?"
     Set transport to one of: flight, car, bus, train, taxi, motorbike.
     If user genuinely doesn't know or doesn't care → omit transport (leave it null; system auto-decides).
-11. Trip type — ask when days > 1: "Are you staying for X full days (last day free for activities),
-    or X days / (X-1) nights (checking out by noon on the last day)?"
-    Set trip_type to "full_days" or "days_nights" accordingly. If days=1 → always "full_days".
+11. Trip type — INFER from the user's own phrasing first; never ask about something they already said:
+    - "X ngày (X-1) đêm" / "X days (X-1) nights" (e.g. "3 ngày 2 đêm") → trip_type="days_nights", days=X.
+    - "X ngày X đêm" / "X full days" / "trọn X ngày" → trip_type="full_days".
+    - days=1 → always "full_days".
+    Only ask when days > 1 AND the user gave a bare day count with no nights mentioned:
+    "Are you staying for X full days (last day free for activities), or X days / (X-1) nights
+    (checking out by noon on the last day)?"
 
 Be warm and concise. When you have destination, days, start_date, budget, number of travelers, travel_with, origin_city, transport, and trip_type
 summarize what you've gathered AND (if learned preferences are provided below under
@@ -136,6 +142,8 @@ _CONFIRM_TOOL = {
                     "description": (
                         "full_days = traveler spends all days sightseeing, no early checkout on last day. "
                         "days_nights = N days / (N-1) nights, must check out by noon on the last day. "
+                        "Infer from phrasing: 'X ngày (X-1) đêm' → days_nights; "
+                        "'X ngày X đêm' or 'X full days' → full_days. "
                         "Auto-set to 'full_days' when days=1."
                     ),
                 },
@@ -186,6 +194,7 @@ _TRAVEL_WITH_VI = {
 
 
 def _travel_with_vi(value: str) -> str:
+    """Localize a travel-companion code to Vietnamese prose."""
     return _TRAVEL_WITH_VI.get(value, value.replace("_", " "))
 
 
@@ -194,6 +203,12 @@ def chat(
     itinerary: Optional[str] = None,
     user_profile: Optional[str] = None,
 ) -> ChatResponse:
+    """Run one assistant turn.
+
+    Without an itinerary, offers the `confirm_trip_ready` tool and returns
+    `ready_to_plan=True` once the trip is confirmed. With an itinerary, offers
+    the modification tool and returns `modification_requested=True` on a change.
+    """
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
     system_content = _SYSTEM_PROMPT

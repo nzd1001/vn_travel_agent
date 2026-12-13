@@ -4,7 +4,13 @@ import logging
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, budget_tier_line, run_react_loop
+from ai_travel_agent.graph.nodes.utils import (
+    bind_crewai_tools,
+    budget_tier_line,
+    fmt_list,
+    memory_block,
+    run_react_loop,
+)
 from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
 from ai_travel_agent.graph.schemas import (
     ActivityResearchResult,
@@ -31,10 +37,12 @@ _EXTRACT_SYSTEM = (
 
 
 def _currency(tp: dict) -> str:
+    """Currency code for the trip, derived from the task-packet language."""
     return "VND" if tp.get("language", "vi") == "vi" else "USD"
 
 
 def _party(tp: dict) -> str:
+    """Human-readable party description, e.g. '2 people (couple)'."""
     people = tp.get("people") or "?"
     with_whom = tp.get("travel_with") or "group"
     return f"{people} people ({with_whom})"
@@ -58,21 +66,6 @@ async def _extract(raw: str, schema_cls, llm_model: str = None):
 
 # ── Task prompt builders ──────────────────────────────────────────────────────
 
-def _fmt_list(items: list) -> str:
-    return ", ".join(items) if items else "none"
-
-
-def _memory_block(state: TravelState) -> str:
-    """Learned-preference block from Mem0 (past trips). Empty string if none."""
-    profile = state.get("memory_profile") or ""
-    if not profile:
-        return ""
-    return (
-        "\nLEARNED PREFERENCES (from this user's past trips — weight these, but the current "
-        "trip's explicit requests above always win on conflict):\n" + profile + "\n"
-    )
-
-
 def _feedback_block(state: TravelState, category: str) -> str:
     """HITL change-request block for one researcher category. Empty string if none."""
     fb = (state.get("modification_feedback") or {}).get(category) or ""
@@ -95,6 +88,7 @@ _TIER_TO_STYLE = {"economy": "budget", "mid-range": "mid-range", "upscale": "ups
 
 
 def _build_hotel_task(state: TravelState) -> str:
+    """Build the hotel researcher's task prompt from trip context and HITL feedback."""
     tp = state["task_packet"]
     ctx = state.get("hotel_context") or {}
     # When the user never stated a style, fall back to the budget tier so the
@@ -106,8 +100,8 @@ def _build_hotel_task(state: TravelState) -> str:
         f"Party: {_party(tp)}.\n\n"
         f"LOCATION PREFERENCE: {ctx.get('location_preference') or 'anywhere in ' + tp['destination']}\n"
         f"ACCOMMODATION STYLE: {style}\n"
-        f"MUST HAVES: {_fmt_list(ctx.get('must_haves') or [])}\n"
-        + _memory_block(state)
+        f"MUST HAVES: {fmt_list(ctx.get('must_haves') or [])}\n"
+        + memory_block(state)
         + _feedback_block(state, "hotel")
         + "\nFollow your tool call plan. Collect: name, price/night, rating, area/district, "
         "description, direct Booking.com URL."
@@ -115,6 +109,7 @@ def _build_hotel_task(state: TravelState) -> str:
 
 
 def _build_activity_task(state: TravelState) -> str:
+    """Build the things-to-do researcher's task prompt (places + experiences)."""
     tp = state["task_packet"]
     ctx = state.get("activity_context") or {}
     must_haves = ctx.get("must_have_places") or []
@@ -126,12 +121,12 @@ def _build_activity_task(state: TravelState) -> str:
         f"Party: {_party(tp)}.\n"
         + budget_tier_line(state)
         + f"\nTRAVEL VIBE: {ctx.get('travel_vibe') or 'general sightseeing'}\n"
-        f"MUST HAVE PLACES: {_fmt_list(must_haves)}\n"
-        f"INTERESTS: {_fmt_list(ctx.get('interests') or [])}\n"
-        + _memory_block(state)
+        f"MUST HAVE PLACES: {fmt_list(must_haves)}\n"
+        f"INTERESTS: {fmt_list(ctx.get('interests') or [])}\n"
+        + memory_block(state)
         + _feedback_block(state, "activity")
         + "\nReturn 10-16 things to do total.\n"
-        + (f"Search must-have places first (is_must_have=true): {_fmt_list(must_haves)}.\n" if must_haves else "")
+        + (f"Search must-have places first (is_must_have=true): {fmt_list(must_haves)}.\n" if must_haves else "")
         + "Then run vibe-targeted queries and interest-targeted query to find MORE options. "
         "All non-must-have items have is_must_have=false.\n"
         "Do NOT stop after finding must-have places — always complete all search steps.\n"
@@ -154,6 +149,7 @@ _GROUND_TO_TRAVEL_MODE = {
 
 
 def _build_transport_task(state: TravelState) -> str:
+    """Build the transport researcher's task prompt (flight vs ground routing)."""
     tp = state["task_packet"]
     origin = tp.get("origin_city", "")
     ctx = state.get("transport_context") or {}
@@ -192,6 +188,7 @@ def _build_transport_task(state: TravelState) -> str:
 # ── Researcher nodes ──────────────────────────────────────────────────────────
 
 async def hotel_researcher_node(state: TravelState) -> dict:
+    """Research hotels via Booking.com tools; return structured `hotel_result` JSON."""
     tools = [BookingSearchLocationsTool(), BookingSearchHotelsTool(), BookingHotelDetailsTool()]
     llm = ChatOpenAI(model=get_agent_model("hotel_researcher"))
     bound_llm, tool_map = bind_crewai_tools(llm, tools)
@@ -208,6 +205,7 @@ async def hotel_researcher_node(state: TravelState) -> dict:
 
 
 async def activity_researcher_node(state: TravelState) -> dict:
+    """Research things to do via SerpAPI Maps + DKB; return structured `activity_result` JSON."""
     tools = [SerpApiMapsSearchTool(), DestinationAttractionsSearchTool()]
     llm = ChatOpenAI(model=get_agent_model("attractions_researcher"))
     bound_llm, tool_map = bind_crewai_tools(llm, tools)
@@ -224,6 +222,7 @@ async def activity_researcher_node(state: TravelState) -> dict:
 
 
 async def transport_researcher_node(state: TravelState) -> dict:
+    """Research origin→destination transport (flight or ground); return `transport_result` JSON."""
     tools = [SerpApiDirectionsTool(), FlightSearchTool()]
     llm = ChatOpenAI(model=get_agent_model("transport_researcher"))
     bound_llm, tool_map = bind_crewai_tools(llm, tools)

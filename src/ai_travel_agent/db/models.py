@@ -9,14 +9,18 @@ from ai_travel_agent.db.database import Base
 
 
 def _now() -> datetime:
+    """Current UTC timestamp for created_at/updated_at columns."""
     return datetime.now(timezone.utc)
 
 
 def _uuid() -> str:
+    """Generate a random UUID string for a primary key."""
     return str(uuid.uuid4())
 
 
 class User(Base):
+    """Registered user account."""
+
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
@@ -34,6 +38,8 @@ class User(Base):
 
 
 class ChatSession(Base):
+    """A conversation session belonging to a user."""
+
     __tablename__ = "chat_sessions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
@@ -49,6 +55,8 @@ class ChatSession(Base):
 
 
 class ChatMessage(Base):
+    """A single message within a chat session."""
+
     __tablename__ = "chat_messages"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

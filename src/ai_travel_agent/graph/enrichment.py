@@ -1,8 +1,5 @@
 # src/ai_travel_agent/graph/enrichment.py
-"""Photo URL validation and SerpAPI enrichment helpers.
-
-Extracted from TravelOrchestrator — standalone functions, no class state needed.
-"""
+"""Photo URL validation and SerpAPI enrichment helpers for HITL discovery cards."""
 import logging
 from urllib.parse import urlparse
 
@@ -34,12 +31,11 @@ def validate_photo_url(url: str | None) -> str | None:
 
 
 def enrich_missing_urls(cards: list, destination: str) -> list:
-    """For things-to-do cards missing/invalid photo_url or google_maps_url, fetch from SerpAPI.
+    """Fetch photo_url / google_maps_url from SerpAPI for cards missing them.
 
-    A photo_url counts as present only if it passes validate_photo_url — the LLM
-    synthesizer can pass through stale or fabricated URLs that are non-empty but
-    fail to load in the browser, which the frontend's onError then hides. Treating
-    those as missing forces a fresh, loadable thumbnail to be fetched.
+    A photo_url counts as present only if it passes validate_photo_url —
+    non-loadable URLs passed through by the synthesizer are treated as missing
+    so a fresh, loadable thumbnail replaces them.
     """
     from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
     for card in cards:
@@ -130,26 +126,3 @@ def enrich_restaurant_urls(restaurants: list, destination: str) -> list:
     return restaurants
 
 
-def write_discovery_to_dkb(destination: str, discovery) -> None:
-    """Write discovery results back to DKB cache. Moved from orchestrator._write_discovery_to_dkb."""
-    try:
-        from ai_travel_agent.db.dkb_store import DKBStore
-        store = DKBStore()
-        if discovery.hotels:
-            store.write(destination=destination, category="hotels",
-                        content={"hotels": [h.model_dump() for h in discovery.hotels]},
-                        source="booking_crew", ttl_days=30)
-        if discovery.activities:
-            store.write(destination=destination, category="activities",
-                        content={"activities": [a.model_dump() for a in discovery.activities]},
-                        source="tripadvisor_crew", ttl_days=60)
-        if discovery.attractions:
-            store.write(destination=destination, category="attractions",
-                        content={"attractions": [a.model_dump() for a in discovery.attractions]},
-                        source="tripadvisor_crew", ttl_days=60)
-        if discovery.restaurants:
-            store.write(destination=destination, category="cuisine",
-                        content={"restaurants": [r.model_dump() for r in discovery.restaurants]},
-                        source="restaurant_crew", ttl_days=90)
-    except Exception:
-        pass

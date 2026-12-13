@@ -79,8 +79,8 @@ def test_validate_photo_url_rejects_auth_required():
 
 
 @pytest.mark.asyncio
-async def test_hitl_checkpoint_writes_dkb_only_on_first_round():
-    """DKB cache write happens on round 0 but is skipped on modification rounds."""
+async def test_hitl_checkpoint_returns_preference_packet():
+    """hitl_checkpoint enriches cards and returns the packet submitted via interrupt()."""
     from ai_travel_agent.graph.nodes import synthesizer as synth_mod
 
     state = {
@@ -93,12 +93,7 @@ async def test_hitl_checkpoint_writes_dkb_only_on_first_round():
     with patch.object(synth_mod, "enrich_hotel_urls", side_effect=lambda c, d: c), \
          patch.object(synth_mod, "enrich_missing_urls", side_effect=lambda c, d: c), \
          patch.object(synth_mod, "enrich_restaurant_urls", side_effect=lambda c, d: c), \
-         patch.object(synth_mod, "write_discovery_to_dkb") as mock_dkb, \
          patch.object(synth_mod, "interrupt", return_value=fake_packet):
         result = await synth_mod.hitl_checkpoint_node(state)
-        assert mock_dkb.call_count == 1
         assert result["preference_packet"] == fake_packet
-
-        mock_dkb.reset_mock()
-        await synth_mod.hitl_checkpoint_node({**state, "hitl_round": 1})
-        mock_dkb.assert_not_called()
+        assert result["discovery_result"]["destination"] == MOCK_DISCOVERY["destination"]

@@ -33,6 +33,7 @@ class FlightApiClient:
             raise ValueError("Missing RapidAPI key. Set RAPID_API_KEY in .env")
 
     def get_json(self, path: str, params: Dict[str, Any], timeout: int = 30) -> Dict[str, Any]:
+        """GET a Booking.com Flights API endpoint and return the parsed JSON."""
         self._validate_key()
         clean_params: Dict[str, str] = {
             k: str(v) for k, v in params.items() if v is not None
@@ -131,8 +132,7 @@ def _summarise_offer(offer: Dict, currency: str) -> str:
         for name, logo_url in carrier_logos.items():
             lines.append(f"  logo:{name}={logo_url}")
 
-    # Booking deep-link — try common field names from Booking.com API
-    # Debug: print top-level offer keys on first call to discover correct field name
+    # Booking deep-link — field name varies across Booking.com API responses.
     booking_url = (
         offer.get("shareableUrl")
         or offer.get("deepLink")
@@ -140,8 +140,6 @@ def _summarise_offer(offer: Dict, currency: str) -> str:
         or offer.get("url")
         or ""
     )
-    # Uncomment to discover URL field name from live API:
-    # import sys; print("OFFER KEYS:", list(offer.keys()), file=sys.stderr, flush=True)
 
     price_line = f"  Price (total): {price:.2f} {currency_code}"
     luggage_info = []
@@ -170,6 +168,8 @@ def _summarise_offer(offer: Dict, currency: str) -> str:
 # ---------------------------------------------------------------------------
 
 class FlightSearchInput(BaseModel):
+    """Arguments for FlightSearchTool."""
+
     from_code: str = Field(
         ...,
         description=(
@@ -237,6 +237,7 @@ class FlightSearchTool(BaseTool):
         page_number: int = 0,
         timeout: int = 30,
     ) -> str:
+        """Search flights and return a text summary of the top offers."""
         if flight_type == "ROUNDTRIP" and not return_date:
             return "Error: return_date is required for ROUNDTRIP flights."
 

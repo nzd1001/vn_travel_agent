@@ -9,7 +9,13 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel
 
 from ai_travel_agent.api.orchestrator_models import PreferencePacket
-from ai_travel_agent.graph.nodes.utils import bind_crewai_tools, budget_tier_line, run_react_loop
+from ai_travel_agent.graph.nodes.utils import (
+    bind_crewai_tools,
+    budget_tier_line,
+    fmt_list,
+    memory_block,
+    run_react_loop,
+)
 from ai_travel_agent.graph.prompts import get_agent_model, get_agent_prompt
 from ai_travel_agent.graph.state import TravelState
 from ai_travel_agent.optimization import solve_travel_itinerary
@@ -253,14 +259,14 @@ async def route_optimizer_node(state: TravelState) -> dict:
     }
 
 
-# ── ABLATION: LLM-ordering optimizer (drop-in replacement for route_optimizer) ──
-#
-# Identical contract to route_optimizer_node (same inputs, same return keys) but
-# an LLM performs the select+order+schedule job instead of the OP-TW solver.
-# Used by build_travel_graph(optimizer="llm") for the ablation benchmark condition.
+# ── ABLATION: LLM-ordering optimizer ──────────────────────────────────────────
+# Drop-in replacement for route_optimizer_node (same inputs/return keys) where an
+# LLM does the select+order+schedule job. Used by build_travel_graph(optimizer="llm").
 
 
 class _BackboneStop(BaseModel):
+    """One scheduled stop in the LLM-produced backbone (solver-compatible shape)."""
+
     name: str
     arrival_clock: str = ""          # "HH:MM"
     duration_mins: int = 0
@@ -273,19 +279,25 @@ class _BackboneStop(BaseModel):
 
 
 class _BackboneDay(BaseModel):
+    """Ordered stops for one trip day in the LLM-produced backbone."""
+
     day: int
     stops: list[_BackboneStop] = []
 
 
 class _LLMBackbone(BaseModel):
+    """Structured-output schema for the LLM-ordering ablation optimizer."""
+
     days: list[_BackboneDay] = []
 
 
 def _norm_name(s: str) -> str:
+    """Normalize a place name for case/whitespace-insensitive matching."""
     return str(s or "").strip().casefold()
 
 
 def _clock_str(d: dict) -> str:
+    """Format an {hour, minute} dict as an 'HH:MM' string."""
     h, m = divmod(int(d["hour"]) * 60 + int(d["minute"]), 60)
     return f"{h:02d}:{m:02d}"
 
@@ -294,7 +306,9 @@ def _build_llm_optimizer_task(
     hotel: dict, attractions: list[dict], meals: dict, num_days: int,
     arrival: dict, departure: dict, language: str,
 ) -> str:
+    """Build the ablation optimizer's task prompt: candidates + scheduling rules."""
     def _line(c: dict) -> str:
+        """Render one attraction candidate as a prompt line."""
         flag = " [MUST-HAVE]" if c.get("mandatory") else ""
         rating = f", rating {c['rating']}" if c.get("rating") else ""
         return (f"- {c['name']}{flag} (lat={c['lat']:.5f}, lng={c['lng']:.5f}, "
@@ -425,15 +439,11 @@ async def llm_route_optimizer_node(state: TravelState) -> dict:
     }
 
 
-# ── Restaurant node ────────────────────────────────────────────────────────────
-
-def _fmt_list(items: list) -> str:
-    return ", ".join(items) if items else "none"
-
-
 # ── Restaurant candidates (pre-solver search) ──────────────────────────────────
 
 class _RestaurantCandidate(BaseModel):
+    """One lunch/dinner restaurant candidate extracted from research output."""
+
     name: str
     lat: Optional[float] = None
     lng: Optional[float] = None
@@ -445,6 +455,8 @@ class _RestaurantCandidate(BaseModel):
 
 
 class _RestaurantCandidatePool(BaseModel):
+    """Structured-output schema for the restaurant candidate search."""
+
     candidates: list[_RestaurantCandidate] = []
 
 
@@ -463,8 +475,8 @@ async def restaurant_candidates_node(state: TravelState) -> dict:
     task = (
         f"Find a CANDIDATE POOL of real restaurants in {tp['destination']} for a trip.\n"
         f"Hotel area near lat={state['hotel_lat']:.4f}, lng={state['hotel_lng']:.4f}.\n"
-        f"Must-try dishes: {_fmt_list(ctx.get('must_try_dishes') or [])}. "
-        f"Dietary: {_fmt_list(ctx.get('dietary_restrictions') or [])}.\n"
+        f"Must-try dishes: {fmt_list(ctx.get('must_try_dishes') or [])}. "
+        f"Dietary: {fmt_list(ctx.get('dietary_restrictions') or [])}.\n"
         "Return 4-6 LUNCH options spread across the city and 4-6 DINNER options near the hotel. "
         "Use Google Maps Search; copy name, gps coordinates, photo_url, google_maps_url, rating, "
         "cuisine VERBATIM. Tag each with meal_slot 'lunch' or 'dinner'."
@@ -508,30 +520,6 @@ async def restaurant_candidates_node(state: TravelState) -> dict:
     log.info("restaurant_candidates: %d lunch, %d dinner",
              len(meal_candidates["lunch"]), len(meal_candidates["dinner"]))
     return {"meal_candidates": meal_candidates}
-
-
-def _memory_block(state: TravelState) -> str:
-    """Learned-preference block from Mem0 (past trips). Empty string if none."""
-    profile = state.get("memory_profile") or ""
-    if not profile:
-        return ""
-    return (
-        "\nLEARNED PREFERENCES (from this user's past trips — weight these, but the current "
-        "trip's explicit requests always win on conflict):\n" + profile + "\n"
-    )
-
-
-def _clock_to_min(clock: str) -> int:
-    try:
-        h, m = map(int, clock.split(":"))
-        return h * 60 + m
-    except Exception:
-        return 9 * 60
-
-
-def _min_to_clock(total_min: int) -> str:
-    h, m = divmod(int(total_min), 60)
-    return f"{h:02d}:{m:02d}"
 
 
 def _travel_mins(lat1: float, lng1: float, lat2: float, lng2: float, speed_kmh: float = 25) -> int:
@@ -604,6 +592,7 @@ async def travel_times_node(state: TravelState) -> dict:
 # ── Planner node ───────────────────────────────────────────────────────────────
 
 def _build_planner_task(state: TravelState) -> str:
+    """Build the planner's task prompt: fixed backbone + binding prose-only rules."""
     tp = state["task_packet"]
     language = tp.get("language", "vi")
     currency = "VND" if language == "vi" else "USD"
@@ -612,7 +601,6 @@ def _build_planner_task(state: TravelState) -> str:
     hotel_name = must_hotels[0].name if must_hotels else tp["destination"]
 
     backbone = state.get("route_backbone", {})
-    # Keep photo_url/google_maps_url for planner (needed for coord injection) but drop description/url blobs
     backbone_str = json.dumps(backbone, ensure_ascii=False)
     evening_str = json.dumps(state.get("evening_pool", []), ensure_ascii=False)
 
@@ -677,7 +665,7 @@ def _build_planner_task(state: TravelState) -> str:
         + "exceeds budget, say so honestly in cost_summary.notes.\n"
         + "- Output ONLY valid JSON matching ItineraryJSON. No markdown fences.\n"
         + (f"\nTraveler context and preferences:\n{planner_context}\n" if planner_context else "")
-        + _memory_block(state)
+        + memory_block(state)
     )
 
 
@@ -765,7 +753,6 @@ def _inject_restaurant_media_from_backbone(itinerary_json: dict, backbone: dict)
                         activity["google_maps_url"] = match["google_maps_url"]
                         activity["url"] = match["google_maps_url"]
     return itinerary_json
-
 
 
 async def _post_plan_saves(state: TravelState, itinerary: dict, md: str) -> None:

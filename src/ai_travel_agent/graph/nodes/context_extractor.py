@@ -12,34 +12,46 @@ log = logging.getLogger(__name__)
 
 
 class HotelContext(BaseModel):
+    """Hotel-researcher context extracted from the task packet."""
+
     location_preference: str = ""
     accommodation_style: str = ""
     must_haves: list[str] = Field(default_factory=list)
 
 
 class ActivityContext(BaseModel):
+    """Things-to-do researcher context extracted from the task packet."""
+
     travel_vibe: str = ""
     must_have_places: list[str] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
 
 
 class RestaurantContext(BaseModel):
+    """Restaurant-search context extracted from the task packet."""
+
     dietary_restrictions: list[str] = Field(default_factory=list)
     must_try_dishes: list[str] = Field(default_factory=list)
 
 
 class TransportContext(BaseModel):
+    """Transport-researcher context extracted from the task packet."""
+
     preferred_mode: str = ""
     cabin_class: str = "economy"
 
 
 class PlannerContext(BaseModel):
+    """Planner context: pacing, occasions, and a free-text trip summary."""
+
     pacing: str = "moderate"
     special_occasions: str = ""
     summary: str = ""
 
 
 class TripContext(BaseModel):
+    """Structured-output schema bundling all per-agent context sections."""
+
     hotel_context: HotelContext
     activity_context: ActivityContext
     restaurant_context: RestaurantContext

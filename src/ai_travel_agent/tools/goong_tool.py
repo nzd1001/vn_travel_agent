@@ -101,6 +101,7 @@ class GoongAutocompleteTool(BaseTool):
         origin: Optional[str] = None,
         timeout: int = 20,
     ) -> str:
+        """Autocomplete place predictions for a partial query via Goong."""
         client = GoongApiClient()
         data = client.get_json(
             "/place/autocomplete",
@@ -151,6 +152,7 @@ class GoongGeocodeTool(BaseTool):
         has_deprecated_administrative_unit: bool = False,
         timeout: int = 20,
     ) -> str:
+        """Forward-geocode an address to coordinates via Goong."""
         client = GoongApiClient()
         data = client.get_json(
             "/geocode",
@@ -206,6 +208,7 @@ class GoongReverseGeocodeTool(BaseTool):
         has_vnid: bool = False,
         timeout: int = 20,
     ) -> str:
+        """Reverse-geocode coordinates to an address via Goong."""
         client = GoongApiClient()
         data = client.get_json(
             "/geocode",
@@ -253,6 +256,7 @@ class GoongPlaceDetailTool(BaseTool):
         has_deprecated_administrative_unit: bool = False,
         timeout: int = 20,
     ) -> str:
+        """Fetch place details (coords, address, name) for a Goong place_id."""
         client = GoongApiClient()
         data = client.get_json(
             "/place/detail",
@@ -299,6 +303,7 @@ class GoongDistanceMatrixTool(BaseTool):
         vehicle: str = "car",
         timeout: int = 20,
     ) -> str:
+        """Compute a travel-time/distance matrix between origins and destinations via Goong."""
         allowed = {"car", "bike", "truck", "taxi", "hd"}
         if vehicle not in allowed:
             return f"Error: invalid vehicle '{vehicle}'. Allowed values: {', '.join(sorted(allowed))}"
@@ -359,6 +364,7 @@ class GoongTripOptimizationTool(BaseTool):
         roundtrip: bool = True,
         timeout: int = 30,
     ) -> str:
+        """Optimize the order of trip waypoints for an efficient route via Goong."""
         allowed = {"car", "bike", "motorcycle", "truck", "taxi", "hd"}
         if vehicle not in allowed:
             return f"Error: invalid vehicle '{vehicle}'. Allowed values: {', '.join(sorted(allowed))}"

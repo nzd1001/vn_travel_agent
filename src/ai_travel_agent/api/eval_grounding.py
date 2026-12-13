@@ -7,7 +7,6 @@ SerpAPI lookups, which are cached in-process so repeated benchmark runs do not
 re-spend quota on the same (name, destination) pair.
 """
 
-import logging
 import math
 import re
 import unicodedata
@@ -15,8 +14,6 @@ from difflib import SequenceMatcher
 from statistics import median
 
 from ai_travel_agent.tools.serpapi_maps import serpapi_maps_search
-
-logger = logging.getLogger(__name__)
 
 # Fuzzy-match threshold between itinerary activity name and SerpAPI result title
 NAME_MATCH_THRESHOLD = 0.6
@@ -32,12 +29,14 @@ _verification_cache: dict[tuple[str, str], dict | None] = {}
 
 
 def _strip_diacritics(text: str) -> str:
+    """Remove Vietnamese diacritics and fold đ/Đ to d/D for ASCII comparison."""
     normalized = unicodedata.normalize("NFD", text)
     stripped = "".join(c for c in normalized if unicodedata.category(c) != "Mn")
     return stripped.replace("đ", "d").replace("Đ", "D")
 
 
 def _normalize(text: str) -> str:
+    """Lowercase, diacritic-strip, and trim text for fuzzy name matching."""
     return _strip_diacritics(str(text)).casefold().strip()
 
 
@@ -57,12 +56,14 @@ _GENERIC_TOKENS = {
 
 
 def _core_tokens(norm: str) -> list[str]:
+    """Drop generic place-type words, keeping the distinctive name tokens."""
     toks = [t for t in re.split(r"\W+", norm) if t]
     core = [t for t in toks if t not in _GENERIC_TOKENS]
     return core or toks  # all-generic names ("Chùa Cầu") keep full token list
 
 
 def _name_match_score(a: str, b: str) -> float:
+    """Return a 0–1 similarity score between two place names (diacritic-insensitive)."""
     na, nb = _normalize(a), _normalize(b)
     if not na or not nb:
         return 0.0
@@ -102,6 +103,7 @@ def verify_place(name: str, destination: str) -> dict | None:
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Great-circle distance in kilometres between two GPS points."""
     r = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = math.radians(lat2 - lat1)

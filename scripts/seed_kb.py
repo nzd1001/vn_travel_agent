@@ -29,8 +29,7 @@ from sqlalchemy import text
 load_dotenv()
 
 from ai_travel_agent.db.database import SessionLocal  # noqa: E402
-from ai_travel_agent.db.dkb_constants import ATTRACTION_TAGS, CANONICAL_DESTINATIONS, CUISINE_TAGS  # noqa: E402
-from ai_travel_agent.db.dkb_store import _ascii  # noqa: E402
+from ai_travel_agent.db.dkb_constants import ATTRACTION_TAGS, CANONICAL_DESTINATIONS, CUISINE_TAGS, _ascii  # noqa: E402
 from ai_travel_agent.tools.serpapi_maps import SerpApiMapsSearchTool  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

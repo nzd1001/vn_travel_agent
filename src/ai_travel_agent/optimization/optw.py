@@ -1,9 +1,10 @@
 """
 OR-Tools VRPTW solver for multi-day travel scheduling.
 
-Replaces the previous MIP slot-assignment approach with a time-windowed VRP
-that produces per-day ordered routes with exact arrival timestamps.
-One "vehicle" per trip day; depot = hotel (node 0).
+Models the trip as a time-windowed vehicle routing problem: one "vehicle" per
+trip day, depot = hotel (node 0). Produces per-day ordered routes with exact
+arrival timestamps. Optional attractions are prize-collecting (drop-penalty
+proportional to utility); meals are soft per-day time-windowed nodes.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ MEAL_PENALTY = 300_000  # soft: high-but-finite drop-penalty per meal slot (skip
 
 
 def _haversine_mins(lat1: float, lng1: float, lat2: float, lng2: float, speed_kmh: float = 30) -> int:
-    """Estimated travel time in minutes between two GPS points (urban speed)."""
+    """Estimate travel time in minutes between two GPS points at urban speed."""
     R = 6371.0
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     dphi = math.radians(lat2 - lat1)
@@ -32,7 +33,8 @@ def _haversine_mins(lat1: float, lng1: float, lat2: float, lng2: float, speed_km
 
 def solve_travel_itinerary(agent_state: dict) -> dict:
     """
-    OR-Tools VRPTW solver. One vehicle per day, depot = hotel (node 0).
+    Solve the multi-day itinerary as an OR-Tools VRPTW. One vehicle per day,
+    depot = hotel (node 0).
 
     agent_state keys:
         hotel_info          : {name, lat, lng}
@@ -59,13 +61,15 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     """
     from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
+    # ── 1. Unpack trip state ──────────────────────────────────────────────────
     hotel = agent_state["hotel_info"]
     attractions = agent_state["raw_attractions"]
     day_1 = agent_state["day_1_arrival"]
     final_day = agent_state["final_day_departure"]
     num_days = int(agent_state["total_days"])
 
-    # Day 1 earliest start offset from 09:00 baseline
+    # ── 2. Trip-edge offsets: Day-1 arrival delay + final-day cutoff ─────────
+    # Day 1 cannot start before the traveller arrives (+ transfer friction).
     day1_offset = (day_1["hour"] * 60 + day_1["minute"]) - (BASELINE_HOUR * 60)
     day1_start = max(0, day1_offset + day_1["friction_buffer_mins"])
     if day1_start > DAY_HORIZON_MINS:
@@ -75,14 +79,14 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
         )
         day1_start = DAY_HORIZON_MINS
 
-    # Final day latest return offset from 09:00 baseline
+    # The final day must end before departure (- transfer friction).
     final_offset = (final_day["hour"] * 60 + final_day["minute"]) - (BASELINE_HOUR * 60)
     final_cutoff = max(60, final_offset - final_day["friction_buffer_mins"])
 
     if not attractions:
         return {"status": "FAILED", "error": "No attractions to schedule.", "backbone": {}}
 
-    # Node list: node 0 = hotel depot, nodes 1..N = attractions
+    # ── 3. Node list: node 0 = hotel depot, nodes 1..N = attractions ─────────
     nodes: list[dict] = [{
         "name": hotel["name"],
         "lat": hotel["lat"],
@@ -107,7 +111,9 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
             "url": attr.get("url", ""),
         })
 
-    # ── Meal nodes: per-day duplicates, pinned to that day's vehicle ──────────
+    # ── 4. Meal nodes: per-day candidate duplicates with lunch/dinner windows ─
+    # Each restaurant candidate becomes one node per (day, slot); the group is
+    # later pinned to that day's vehicle so "lunch on Day 2" is a distinct choice.
     LUNCH_WINDOW = (120, 270)    # 11:00–13:30 from 09:00 baseline
     DINNER_WINDOW = (540, 660)   # 18:00–20:30
     meal_specs = agent_state.get("meal_candidates") or {"lunch": [], "dinner": []}
@@ -146,7 +152,7 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
                 meal_groups.append((day, want, group_indices))
     num_nodes = len(nodes)
 
-    # Travel time matrix (haversine, minutes)
+    # ── 5. Travel-time matrix (haversine estimate, minutes) ──────────────────
     time_matrix = [
         [
             0 if i == j
@@ -157,10 +163,12 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
         for i in range(num_nodes)
     ]
 
+    # ── 6. Routing model: arc cost = dwell time at origin + travel to target ─
     manager = pywrapcp.RoutingIndexManager(num_nodes, num_days, 0)
     routing = pywrapcp.RoutingModel(manager)
 
     def _transit(from_idx: int, to_idx: int) -> int:
+        """Arc cost: time spent at the origin node plus travel to the target."""
         fn = manager.IndexToNode(from_idx)
         tn = manager.IndexToNode(to_idx)
         return nodes[fn]["duration"] + time_matrix[fn][tn]
@@ -168,79 +176,71 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     transit_cb = routing.RegisterTransitCallback(_transit)
     routing.SetArcCostEvaluatorOfAllVehicles(transit_cb)
 
-    # Time dimension: don't fix start=0. slack_max = DAY_HORIZON_MINS (not 60) — each
-    # day's vehicle End is anchored near the end of the daily horizon (see below), and a
-    # short route (e.g. one attraction + two meals) legitimately needs to "wait" for
-    # hours between lunch and dinner; a tight 60-min slack cap made that wait infeasible
-    # without dropping a meal node, which is the real cause of multi-day meal starvation.
+    # ── 7. Time dimension over the daily horizon ──────────────────────────────
+    # slack_max = full horizon: vehicle Ends are anchored into the evening
+    # (section 9), so a short day must be free to wait between lunch and dinner;
+    # a tight slack cap would make that wait infeasible and force meal drops.
     routing.AddDimension(transit_cb, DAY_HORIZON_MINS, DAY_HORIZON_MINS, False, "Time")
     time_dim = routing.GetDimensionOrDie("Time")
 
-    # Attraction time windows (node 0 = hotel has no window constraint)
+    # ── 8. Attraction time windows (node 0 = hotel has no window) ────────────
     for node_idx in range(1, num_nodes):
         idx = manager.NodeToIndex(node_idx)
         tw = nodes[node_idx]["window"]
         time_dim.CumulVar(idx).SetRange(tw[0], tw[1])
 
-    # Anchor every vehicle's End to the END of the daily horizon. All vehicles share
-    # one Time dimension; without per-vehicle anchoring the solver — which only
-    # minimizes routing cost — is free to slide an interior day's End cumul anywhere
-    # in [0, 720] to save transit time, truncating that day well before evening
-    # windows like dinner are reachable (the route is "done" by early afternoon),
-    # and that compresses the NEXT vehicle's Start into what should be a fresh day's
-    # morning/lunch window, causing cross-day meal starvation. Only anchor when
-    # dinner is actually requested for this day (the case that needs the daily
-    # horizon to extend into the evening); otherwise leave the default range.
+    # ── 9. Anchor vehicle Ends into the evening ──────────────────────────────
+    # All vehicles share one Time dimension. Left free, the cost-minimizing
+    # solver truncates a day early (route "done" by afternoon), which puts
+    # evening windows like dinner out of reach and compresses the next day's
+    # start — cross-day meal starvation. Anchor only when dinner is requested.
     dinner_anchor = meal_pol.get("min_dinner", 1) > 0 and bool(meal_specs.get("dinner"))
 
-    # Anchor every NON-final day's End into the evening so interior days don't
-    # truncate before the dinner window (cross-day meal starvation). The final
-    # day is handled separately below so an early checkout can override.
+    # Every non-final day ends after the dinner window closes.
     if dinner_anchor:
         for day_id in range(num_days - 1):
             time_dim.CumulVar(routing.End(day_id)).SetRange(DINNER_WINDOW[1], DAY_HORIZON_MINS)
 
-    # Day 1: delayed start due to arrival
+    # Day 1: delayed start due to arrival.
     if day1_start > 0:
         time_dim.CumulVar(routing.Start(0)).SetRange(day1_start, DAY_HORIZON_MINS)
 
-    # Final day End:
-    #  - early checkout (days_nights, final_cutoff < horizon): cap the day, do NOT
-    #    force dinner — that day's dinner candidate is soft and will simply be skipped.
-    #  - otherwise (full_days): anchor into the evening like every other day so the
-    #    last day's dinner is reachable.
+    # Final day: an early checkout (days_nights) caps the day instead of
+    # anchoring — that day's dinner is soft and simply gets skipped. A full
+    # final day is anchored into the evening like every other day.
     if final_cutoff < DAY_HORIZON_MINS:
         time_dim.CumulVar(routing.End(num_days - 1)).SetRange(0, final_cutoff)
     elif dinner_anchor:
         time_dim.CumulVar(routing.End(num_days - 1)).SetRange(DINNER_WINDOW[1], DAY_HORIZON_MINS)
 
-    # SOFT meals: high-but-FINITE penalty + max_cardinality=1 → at most one meal per slot,
-    # picked whenever one fits the window, but SKIPPED (penalty paid) instead of infeasible
-    # when none fits (e.g. late Day-1 arrival past the lunch window).
+    # ── 10. Soft meal groups: at most one candidate per (day, slot) ──────────
+    # High-but-finite penalty + max_cardinality=1: the solver seats one meal
+    # whenever a candidate fits the window, and skips the slot (paying the
+    # penalty) instead of going infeasible, e.g. on a late Day-1 arrival.
     for (day, _want, group_indices) in meal_groups:
         for n_idx in group_indices:
             idx = manager.NodeToIndex(n_idx)
             time_dim.CumulVar(idx).SetRange(nodes[n_idx]["window"][0], nodes[n_idx]["window"][1])
-            # Pin this node to its day's vehicle. (SetAllowedVehiclesForIndex has a broken
-            # absl::Span SWIG typemap in this ortools build — VehicleVar.SetValues is the
-            # equivalent, working constraint.) Must keep -1 (the "unperformed" sentinel) in
-            # the allowed domain, otherwise the node is forced to be visited and the soft
-            # disjunction below can no longer skip it when its window is unreachable.
+            # Pin the node to its day's vehicle via VehicleVar.SetValues
+            # (SetAllowedVehiclesForIndex is broken in this ortools build's SWIG
+            # bindings). -1 must stay in the domain: it is the "unperformed"
+            # sentinel that lets the soft disjunction skip the node.
             routing.VehicleVar(idx).SetValues([day, -1])
         routing.AddDisjunction(
             [manager.NodeToIndex(n) for n in group_indices], MEAL_PENALTY, 1
         )
 
-    # Optional nodes: drop-penalty ∝ utility (orienteering prize-collecting).
-    # Mandatory nodes get NO disjunction → solver must visit them.
-    # Meal nodes are excluded here — they already got their own per-day group
-    # disjunction above (soft, max_cardinality=1, MEAL_PENALTY).
+    # ── 11. Prize-collecting attractions ──────────────────────────────────────
+    # Optional nodes get a drop-penalty proportional to utility (orienteering).
+    # Mandatory nodes get NO disjunction → the solver must visit them.
+    # Meal nodes already carry their per-day group disjunction (section 10).
     for node_idx in range(1, num_nodes):
         if nodes[node_idx].get("mandatory") or nodes[node_idx].get("meal_type"):
             continue
         penalty = max(1, int(nodes[node_idx]["utility"] * UTILITY_PENALTY_SCALE))
         routing.AddDisjunction([manager.NodeToIndex(node_idx)], penalty)
 
+    # ── 12. Search parameters + solve ─────────────────────────────────────────
     params = pywrapcp.DefaultRoutingSearchParameters()
     params.first_solution_strategy = (
         routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
@@ -253,7 +253,9 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
         log.error("VRP solver returned no solution even with disjunctions — infeasible")
         return {"status": "FAILED", "error": "Infeasible.", "backbone": {}}
 
+    # ── 13. Extract solution into the per-day backbone ────────────────────────
     def _offset_to_clock(offset_mins: int) -> str:
+        """Convert a minute offset from the 09:00 baseline to an HH:MM string."""
         total = offset_mins + BASELINE_HOUR * 60
         h, m = divmod(total, 60)
         return f"{h:02d}:{m:02d}"
@@ -287,7 +289,7 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
             stops.append(stop)
             idx = solution.Value(routing.NextVar(idx))
 
-        # Hotel return stop
+        # Close each day with a return-to-hotel stop.
         end_offset = solution.Min(time_dim.CumulVar(idx))
         stops.append({
             "name": hotel["name"],
@@ -302,7 +304,7 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
         log.info("VRP Day_%d: %d attraction stops, return at %s",
                  day_id + 1, attraction_count, stops[-1]["arrival_clock"])
 
-    # Log any dropped attractions
+    # ── 14. Log attractions the solver chose to drop ──────────────────────────
     for node_idx in range(1, num_nodes):
         try:
             idx = manager.NodeToIndex(node_idx)
@@ -313,6 +315,7 @@ def solve_travel_itinerary(agent_state: dict) -> dict:
     if dropped:
         log.warning("VRP: %d attractions not scheduled (dropped): %s", len(dropped), dropped)
 
+    # ── 15. Diagnostics: selected stops, dropped list, collected utility ──────
     selected_names: list[str] = []
     for day_stops in backbone.values():
         for s in day_stops:

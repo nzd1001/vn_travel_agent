@@ -1,3 +1,4 @@
+"""SQLAlchemy engine, session factory, and DB initialization (ORM + raw-SQL tables)."""
 import os
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -30,10 +31,11 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 class Base(DeclarativeBase):
-    pass
+    """Declarative base for all ORM models."""
 
 
 def init_db() -> None:
+    """Create ORM tables and the raw-SQL memory tables if they don't exist."""
     from ai_travel_agent.db import models  # noqa: F401 — registers models with Base
     Base.metadata.create_all(engine)
     _create_memory_tables()
@@ -54,20 +56,6 @@ def _create_memory_tables() -> None:
                 itinerary_md    TEXT,
                 created_at  TIMESTAMPTZ DEFAULT NOW()
             )
-        """))
-        conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS trip_embeddings (
-                id          TEXT PRIMARY KEY,
-                trip_id     TEXT REFERENCES trips(id) ON DELETE CASCADE,
-                user_id     TEXT,
-                text_chunk  TEXT NOT NULL,
-                embedding   VECTOR(1536),
-                created_at  TIMESTAMPTZ DEFAULT NOW()
-            )
-        """))
-        conn.execute(text("""
-            CREATE INDEX IF NOT EXISTS idx_trip_embeddings_user
-                ON trip_embeddings (user_id)
         """))
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS place_interactions (
@@ -109,6 +97,7 @@ def _create_memory_tables() -> None:
                 UNIQUE (destination, name)
             )
         """))
+        # In-place migration: backfill name_en on pre-existing attractions tables.
         conn.execute(text("""
             ALTER TABLE attractions ADD COLUMN IF NOT EXISTS name_en TEXT
         """))

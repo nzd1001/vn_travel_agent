@@ -27,10 +27,6 @@ export function getDownloadUrl(tripId) {
   return `/api/langgraph/${tripId}/download/zip`;
 }
 
-export function getPdfUrl(tripId) {
-  return `/api/langgraph/${tripId}/download/pdf`;
-}
-
 export async function getPlacePhoto(name) {
   try {
     const res = await fetch(`/api/photos?q=${encodeURIComponent(name)}`);

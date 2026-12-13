@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 # ── Hotel researcher ──────────────────────────────────────────────────────────
 
 class HotelOutput(BaseModel):
+    """One hotel option collected by the hotel researcher."""
+
     id: str = Field(description="Short unique ID, e.g. 'h1', 'h2'")
     name: str
     price: Optional[str] = Field(None, description="Nightly price with currency, e.g. '180 USD'")
@@ -22,12 +24,16 @@ class HotelOutput(BaseModel):
     url: Optional[str] = Field(None, description="Direct Booking.com URL")
 
 class HotelResearchResult(BaseModel):
+    """Structured output of the hotel researcher node."""
+
     hotels: list[HotelOutput] = Field(description="Top 3-5 hotels found")
 
 
 # ── Things-to-do researcher ───────────────────────────────────────────────────
 
 class PlaceOutput(BaseModel):
+    """One thing-to-do (place or experience) collected by the activity researcher."""
+
     id: str = Field(description="Short unique ID: 'a1', 'a2', ...")
     name: str
     description: str = ""
@@ -44,6 +50,8 @@ class PlaceOutput(BaseModel):
     is_must_have: bool = Field(False, description="True when this place was explicitly named by the user in their request")
 
 class ActivityResearchResult(BaseModel):
+    """Structured output of the things-to-do researcher node."""
+
     activities: list[PlaceOutput] = Field(
         description="10-16 things to do — mix of places to see and experiences to do"
     )
@@ -52,6 +60,8 @@ class ActivityResearchResult(BaseModel):
 # ── Transport researcher ──────────────────────────────────────────────────────
 
 class FlightOutput(BaseModel):
+    """One flight offer collected by the transport researcher."""
+
     id: str = Field(description="Short unique ID, e.g. 'f1', 'f2'")
     direction: str = Field("outbound", description="outbound | return | connection")
     airline: str
@@ -67,6 +77,8 @@ class FlightOutput(BaseModel):
     booking_url: str = ""
 
 class TransportResearchResult(BaseModel):
+    """Structured output of the transport researcher node (flight or ground)."""
+
     transport_mode: str = Field("flight", description="flight | car | bus | train | taxi | motorbike")
     origin_city: str = ""
     destination_city: str = ""
@@ -77,13 +89,12 @@ class TransportResearchResult(BaseModel):
     flights: list[FlightOutput] = Field(default_factory=list, description="Populated only for flight mode")
     recommendation: str = Field("", description="Brief recommendation or ground transport advice")
 
-# Keep alias for any remaining internal references
-FlightResearchResult = TransportResearchResult
-
 
 # ── Restaurant researcher ─────────────────────────────────────────────────────
 
 class MealOutput(BaseModel):
+    """One restaurant/meal option for a day slot."""
+
     name: str
     cuisine: str = ""
     must_try_dish: str = ""
@@ -95,10 +106,14 @@ class MealOutput(BaseModel):
     photo_url: Optional[str] = None
 
 class DayMeals(BaseModel):
+    """Lunch + dinner picks for one trip day."""
+
     Lunch: Optional[MealOutput] = None
     Dinner: Optional[MealOutput] = None
 
 class RestaurantResearchResult(BaseModel):
+    """Structured output of the restaurant researcher (per-day meals)."""
+
     days: dict[str, DayMeals] = Field(
         description="Keys: 'day_1', 'day_2', ... one per trip day. Each has Lunch and Dinner."
     )

@@ -42,10 +42,10 @@ def mock_interrupt(value):
     }
     if value.get("hotels"):
         h = value["hotels"][0]
-        packet["hotels"].append({"id": h["id"], "name": h["name"], "preference": "must_have", "notes": ""})
+        packet["hotels"].append({"id": h["id"], "name": h["name"], "preference": "must_have"})
     # Single merged "things to do" category — attractions arrive empty.
     for a in value.get("activities", [])[:4]:
-        packet["activities"].append({"id": a["id"], "name": a["name"], "preference": "interested", "notes": ""})
+        packet["activities"].append({"id": a["id"], "name": a["name"], "preference": "interested"})
     LAST_PACKET.clear()
     LAST_PACKET.update(packet)
     return packet

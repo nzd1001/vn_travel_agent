@@ -1,8 +1,11 @@
+"""Pydantic schema for the structured itinerary the planner emits."""
 from typing import Optional
 from pydantic import BaseModel
 
 
 class Activity(BaseModel):
+    """A single scheduled activity within a day section."""
+
     time: str = ""
     name: str
     description: str = ""
@@ -17,12 +20,16 @@ class Activity(BaseModel):
 
 
 class Section(BaseModel):
+    """A part of a day (e.g. Morning, Lunch) holding ordered activities."""
+
     label: str
     section_time: str = ""
     activities: list[Activity]
 
 
 class Day(BaseModel):
+    """One trip day with themed sections."""
+
     number: int
     date: str
     theme: str = ""
@@ -32,6 +39,8 @@ class Day(BaseModel):
 
 
 class Accommodation(BaseModel):
+    """The chosen hotel for the trip."""
+
     name: str
     price: str = ""
     address: str = ""
@@ -43,6 +52,8 @@ class Accommodation(BaseModel):
 
 
 class CostSummary(BaseModel):
+    """Trip cost breakdown and budget comparison."""
+
     accommodation_total: str = ""
     daily_totals: list[str] = []
     grand_total: str = ""
@@ -51,6 +62,8 @@ class CostSummary(BaseModel):
 
 
 class ItineraryJSON(BaseModel):
+    """Full itinerary: days, accommodation, and cost summary."""
+
     destination: str
     start_date: str = ""
     days: list[Day]

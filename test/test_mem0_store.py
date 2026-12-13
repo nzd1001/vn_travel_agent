@@ -37,7 +37,7 @@ def test_remember_hitl_builds_statements():
     mem = _fake_mem()
     packet = {
         "hotels": [{"id": "h1", "name": "Sea View", "preference": "must_have"}],
-        "attractions": [{"id": "a1", "name": "Old Temple", "preference": "rejected", "notes": "too crowded"}],
+        "attractions": [{"id": "a1", "name": "Old Temple", "preference": "rejected"}],
         "activities": [{"id": "x1", "name": "Skip me", "preference": "unknown"}],  # dropped
     }
     discovery = {"hotels": [{"id": "h1", "description": "Beachfront resort"}]}
@@ -47,7 +47,6 @@ def test_remember_hitl_builds_statements():
     content = mem.add.call_args.args[0][0]["content"]
     assert "Loved Sea View (Beachfront resort) in Da Nang" in content
     assert "Rejected Old Temple in Da Nang" in content
-    assert "too crowded" in content
     assert "Skip me" not in content
     assert mem.add.call_args.kwargs["metadata"]["source"] == "hitl"
 

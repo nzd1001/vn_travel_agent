@@ -81,7 +81,6 @@ Serves the React frontend at `http://localhost:8000`. On startup: `init_db()` + 
     - `GET /api/langgraph/{trip_id}/stream` — SSE stream. Phase 1: runs graph → `interrupt()` → emits `hitl_checkpoint`. Phase 2 (after preferences): `Command(resume=...)` → planning → emits `complete`. Events: `{type: "status", node}`, `{type: "tool_call", tool}`, `{type: "heartbeat"}` (15s keepalive), `{type: "hitl_checkpoint", discovery_result}`, `{type: "complete", itinerary_json, itinerary}`, `{type: "error", error}`.
     - `POST /api/langgraph/{trip_id}/preferences` — stores `PreferencePacket` in `plan_jobs`; frontend reconnects to stream to resume
     - `GET /api/langgraph/{trip_id}/download/zip` — ZIP (itinerary.md + itinerary.json) from `plan_jobs.result_json`
-    - `GET /api/langgraph/{trip_id}/download/pdf` — PDF via `pdf_generator.py` from `plan_jobs.result_json`
   - **Modification endpoints** (LangGraph-backed via `build_modification_graph()`):
     - `POST /api/orchestrate/{trip_id}/modify` — loads completed `plan_jobs` row, runs the modification mini-graph in a background thread, tracks job in `trip_store`
     - `GET /api/orchestrate/{trip_id}/modify/{modify_id}/stream` — SSE poll on `trip_store` for the modification result
@@ -92,7 +91,6 @@ Serves the React frontend at `http://localhost:8000`. On startup: `init_db()` + 
 - **`orchestrator_models.py`** — `TaskPacket` (incl. `trip_type`), `HitlCard` (incl. `address` — used for hotel geocoding), `DiscoveryResult`, `PreferenceEntry`, `PreferencePacket`. Used by synthesizer and HITL checkpoint nodes.
 - **`itinerary_schema.py`** — `ItineraryJSON`, `Day`, `Section`, `Activity` (incl. `transit_note` — planner-filled "~X phút lái xe (Y km)" string sourced from backbone `travel_mins_from_prev`/`distance_km_from_prev`, null for hotel-based/fabricated stops), `Accommodation`, `CostSummary`. Used as `with_structured_output` target in `planner_node`.
 - **`itinerary_utils.py`** — `extract_day_section()`, `itinerary_json_to_markdown()`.
-- **`pdf_generator.py`** — PDF via fpdf2. Full Unicode/Vietnamese. Called by download endpoints.
 - **`trip_store.py`** — In-memory store for in-flight modification jobs (`ModificationJob`); polled by the modify SSE stream.
 
 ### Database (`src/ai_travel_agent/db/`)
@@ -108,25 +106,21 @@ SQLite via SQLAlchemy (dev). Supabase Postgres target (production). DB file: `da
 #### Raw-SQL tables (Supabase migrations — not in ORM models)
 
 - **`plan_jobs`** — orchestrator job state: id, user_id, destination, days, start_date, task_packet_json, preference_packet_json, discovery_result_json, result_json, status (`pending`→`research_r1`→`hitl_wait`→`planning`→`complete`/`error`), error, created_at, updated_at
-- **`agent_traces`** — per-agent decision log: id, job_id, agent_name, options_considered (jsonb), filtered_out (jsonb), selected (jsonb), reasoning, confidence, created_at
 - **`trips`** — completed trip records: id, user_id, session_id, destination, days, start_date, budget, itinerary_json (jsonb), itinerary_md, created_at
-- **`trip_embeddings`** — pgvector embeddings of trip summaries: id, trip_id, user_id, text_chunk, embedding (vector), created_at
 - **`place_interactions`** — HITL reactions per user: id, user_id, trip_id, destination, place_name, place_type, reaction (`must_have`|`interested`|`rejected`), notes, created_at
-- **`destination_knowledge`** — DKB structured cache: id, destination (ASCII-normalized), category, content_json (jsonb), source, expires_at, created_at, updated_at, fetch_count. Unique on (destination, category).
-- **`destination_embeddings`** — DKB semantic vectors: id, destination, category, text_chunk, embedding (vector), source, expires_at, created_at
 - **`attractions`** — pre-curated attraction KB per destination: id, destination, name, name_en, description, lat, lng, photo_url, google_maps_url, time_restriction, rating, price, area, duration_hours, tags (text[], GIN-indexed), source. Unique on (destination, name). Queried by `DestinationAttractionsSearchTool`.
 - **`cuisines`** — pre-curated must-try dish KB per destination: id, destination, name, description, tags (text[], GIN-indexed), source. Unique on (destination, name). Queried by `DestinationCuisineSearchTool`.
-- **`mem0_memories`** — Mem0-owned vector table (pgvector) holding natural-language user preference memories scoped by user_id. Created and managed by the Mem0 library, not by `init_db()`. See `memory/mem0_store.py`. (The legacy `user_preferences` table is no longer read or written.)
+- **`mem0_memories`** — Mem0-owned vector table (pgvector) holding natural-language user preference memories scoped by user_id. Created and managed by the Mem0 library, not by `init_db()`. See `memory/mem0_store.py`.
+
+(Dead/write-only tables dropped 2026-07: `agent_traces`, `destination_knowledge`, `destination_embeddings`, `trip_embeddings`, `hitl_checkpoints`, legacy `user_preferences` — along with `agent_trace_repo.py` and `dkb_store.py`.)
 
 #### Repos and stores
 
 - **`database.py`** — `engine`, `SessionLocal`, `Base`, `init_db()`. `init_db()` drops and recreates ORM tables if schema is stale.
 - **`user_repo.py`** — CRUD helpers: `create_user`, `get_user_by_email`, `get_user_by_id`, `verify_password`, `create_session`, `save_message`, `get_recent_messages`, `update_preferences`.
 - **`plan_job_repo.py`** — CRUD for `plan_jobs`: `create_job`, `update_status`, `set_discovery_result`, `set_preference_packet`, `set_result`, `set_error`, `get_job`, `update_result_itinerary`.
-- **`agent_trace_repo.py`** — `write_trace`, `get_traces_for_job`, `extract_trace_from_output` (parses `---TRACE---` JSON block or falls back to bullet heuristic).
-- **`dkb_store.py`** — `DKBStore`: cache-aside store for destination knowledge. `lookup()` exact structured read; `semantic_search()` pgvector similarity; `get_destination_context()` pre-fetch all categories for a destination; `write()` upserts structured row + embeds text via OpenAI ada-002. ASCII-normalizes destination names so diacritics match.
-- **`dkb_constants.py`** — `TTL_BY_CATEGORY` (dict of category → TTL days), `CATEGORIES` list, `SEMANTIC_SCORE_THRESHOLD = 0.75`, `ATTRACTION_TAGS`/`CUISINE_TAGS` (fixed tag vocabularies for the `attractions`/`cuisines` tables), `CANONICAL_DESTINATIONS` (single source of truth for destination names, also used as the default seed list in `scripts/seed_kb.py`).
-- **`user_memory.py`** — `UserMemoryStore`: `get_user_context()` loads name + past trips; `format_context_for_prompt()` builds a base profile string (name + past-trip destinations — learned preferences come from Mem0); `get_session_messages()` loads chat history; `save_trip()` inserts into `trips` + embeds summary; `save_place_interactions()` persists HITL reactions to `place_interactions`.
+- **`dkb_constants.py`** — `_ascii()` (diacritic-folding destination-name normalizer), `ATTRACTION_TAGS`/`CUISINE_TAGS` (fixed tag vocabularies for the `attractions`/`cuisines` tables), `CANONICAL_DESTINATIONS` (single source of truth for destination names, also used as the default seed list in `scripts/seed_kb.py`).
+- **`user_memory.py`** — `UserMemoryStore`: `get_user_context()` loads name + past trips; `format_context_for_prompt()` builds a base profile string (name + past-trip destinations — learned preferences come from Mem0); `get_session_messages()` loads chat history; `save_trip()` inserts into `trips`; `save_place_interactions()` persists HITL reactions to `place_interactions`.
 - **`memory/mem0_store.py`** — Mem0-backed user profiling layer (replaces the old three-tier tag system). `get_memory()` lazily builds a self-hosted `mem0.Memory` on the existing Supabase pgvector (reuses `MEM0_DATABASE_URL`/`DATABASE_URL`; `gpt-4o-mini` + `text-embedding-3-small`); returns `None` and all helpers no-op if Postgres/Mem0 is unavailable. `remember_conversation()` and `remember_hitl()` write preference memories; `recall()` / `recall_profile_text()` semantic-search them for prompt injection. Injected into the chat agent (`server.py`) and the planning graph (`context_extractor_node` → `memory_profile` state field → every researcher + planner task).
 
 ### React Frontend (`app/src/`)
@@ -140,13 +134,13 @@ Built with Create React App on port 3001. Key components:
 - **`components/AuthGuard.jsx`** — route protection wrapper; redirects unauthenticated users to `/login`.
 - **`components/PlanView.jsx`** — renders completed itinerary with tabbed `ItineraryView` and `MapView`. Shows `modifyStatus` overlay on the map panel while a modification is running.
 - **`components/ItineraryView.jsx`** / **`ItineraryView.css`** — tabbed day-by-day itinerary with activity cards and TripAdvisor photos. Prefers `itineraryJson` (structured) over markdown parsing via `parseItinerary`. Shows accommodation card with hotel photo.
-- **`components/HITLCheckpoint.jsx`** / **`HITLCheckpoint.css`** — HITL checkpoint shown between discovery and planning phases. Hotel panel: single-select radio style. Single "Things to do" panel (merged activities+attractions, two-row card grid): multi-react (must_have / interested / rejected) with per-card notes. Confirm button disabled until hotel selected + at least one thing to do reacted to. Emits `PreferencePacket`-shaped object via `onSubmit` (`attractions` always `[]`).
+- **`components/HITLCheckpoint.jsx`** / **`HITLCheckpoint.css`** — HITL checkpoint shown between discovery and planning phases. Hotel panel: single-select radio style. Single "Things to do" panel (merged activities+attractions, two-row card grid): multi-react (must_have / interested / rejected). Confirm button disabled until hotel selected + at least one thing to do reacted to. Emits `PreferencePacket`-shaped object via `onSubmit` (`attractions` always `[]`).
 - **`components/ModifyCheckpoint.jsx`** / **`ModifyCheckpoint.css`** — option picker shown during modification flow; single-select card grid.
 - **`components/ChatInput.jsx`**, **`ChatMessage.jsx`**, **`TripCard.jsx`**, **`MapView.jsx`** — UI primitives
 - **`hooks/useChat.js`** — manages chat messages, `POST /api/chat` calls, plan confirmation flow, and modification flow (`isModifying`, `modifyStatus`). Accepts `userId` for per-user localStorage scoping.
 - **`hooks/useTrips.js`** — manages plan start and SSE streaming
 - **`hooks/useAuth.js`** — auth state; `getStoredToken()` used by `api.js` to attach Bearer tokens
-- **`utils/api.js`** — fetch helpers: `sendChatMessage`, `getSession`, `startOrchestratedPlanning`, `streamOrchestratedPlanning`, `submitPreferences`, `startModification`, `streamModification`, `getDownloadUrl`, `getPdfUrl`, `getPlacePhoto`. All mutating calls include `Authorization: Bearer <token>` via `authHeaders()`.
+- **`utils/api.js`** — fetch helpers: `sendChatMessage`, `getSession`, `startOrchestratedPlanning`, `streamOrchestratedPlanning`, `submitPreferences`, `startModification`, `streamModification`, `getDownloadUrl`, `getPlacePhoto`. All mutating calls include `Authorization: Bearer <token>` via `authHeaders()`.
 - **`utils/parseItinerary.js`** — parses raw markdown itinerary into structured day/activity objects (fallback when `itineraryJson` is unavailable)
 - **`utils/storage.js`** — localStorage helpers for persisting conversation state (messages, itinerary, itinerary_json, phase) keyed by userId + tripId
 
@@ -198,7 +192,7 @@ Two-step equivalent to CrewAI's `output_json`:
 - **`graph/graphs.py`** — `build_travel_graph(optimizer="optw"|"llm")`, `build_modification_graph()`. The `optimizer` arg node-swaps `route_optimizer`: `"optw"` (default, OR-Tools solver) or `"llm"` (`llm_route_optimizer_node` — ablation condition). Everything else identical.
 - **`graph/checkpointer.py`** — `get_checkpointer()`: `AsyncPostgresSaver` (Supabase prod) or `AsyncSqliteSaver` (`data/lg_checkpoints.db` dev).
 - **`graph/prompts.py`** — `get_agent_prompt(name)`: loads `config/agents.yaml` → combined system prompt (role + goal + backstory).
-- **`graph/schemas.py`** — Pydantic output schemas: `HotelResearchResult`, `ActivityResearchResult` (merged things-to-do, incl. `is_must_have`), `TransportResearchResult` (flight + ground modes; aliased as `FlightResearchResult`), `RestaurantResearchResult`.
+- **`graph/schemas.py`** — Pydantic output schemas: `HotelResearchResult`, `ActivityResearchResult` (merged things-to-do, incl. `is_must_have`), `TransportResearchResult` (flight + ground modes), `RestaurantResearchResult`.
 - **`graph/enrichment.py`** — SerpAPI photo/URL enrichment helpers (`enrich_hotel_urls`, `enrich_missing_urls`, `enrich_restaurant_urls`, `write_discovery_to_dkb`).
 - **`graph/nodes/utils.py`** — `wrap_for_bind()` (converts CrewAI tools for `bind_tools()`), `bind_crewai_tools()`, `run_react_loop()`, `budget_tier_line()` (soft budget-tier prompt hint).
 - **`graph/nodes/context_extractor.py`** — `context_extractor_node`: one LLM call before parallel researchers; splits `task_packet` into 5 targeted context strings + classifies `budget_tier` (`economy`|`mid-range`|`upscale`|`luxury` — soft spending-level signal, no exact accounting). Tier is injected into activity/attraction/restaurant/planner tasks via `budget_tier_line()` and used as `accommodation_style` fallback for the hotel researcher; the planner also receives the raw budget string and fills `cost_summary.budget`, flagging honest over-budget estimates in `notes`.
@@ -246,7 +240,7 @@ LangSmith auto-traces every node, LLM call, and tool call. Set `LANGSMITH_API_KE
 
 ### Output Files
 
-`finalize_node` saves itinerary to `plan_jobs.result_json` in Postgres. Download endpoints serve ZIP (itinerary.md + itinerary.json) and PDF directly from that record.
+`finalize_node` saves itinerary to `plan_jobs.result_json` in Postgres. The download endpoint serves a ZIP (itinerary.md + itinerary.json) directly from that record.
 
 ### User Preference System (Mem0)
 
@@ -269,20 +263,22 @@ Postgres+pgvector (`MEM0_DATABASE_URL` or `DATABASE_URL`); if unavailable every 
 the app degrades gracefully. The planning-graph injection (`memory_profile`) flows into every
 researcher task and the planner task, so the itinerary itself is personalized — not just chat.
 
-Raw history is still kept: `trips`, `trip_embeddings`, and `place_interactions` (written by
+Raw history is still kept: `trips` and `place_interactions` (written by
 `UserMemoryStore`). Legacy `User.preferences_json` is no longer written.
 
 ### Evaluation & Benchmarking
 
 - **`scripts/run_benchmark.py`** — runs three conditions per test case with a mocked `interrupt()` (auto-selects hotel + 4 things to do): **Baseline A** (zero-shot GPT-4o), **Baseline B (LLM-ordering)** (full pipeline with the OP-TW solver replaced by an LLM via `build_travel_graph(optimizer="llm")` — the **optimizer ablation**), **Proposed System** (full pipeline with OP-TW). Both pipeline conditions capture `route_backbone` + `optw_diagnostics` and get the deterministic optimizer metrics. Tracks tokens/cost/tool-calls per run via `BenchmarkCallback`. Sets `BENCHMARK_MODE=1` so `hitl_checkpoint_node` skips writing synthetic results to the DKB cache. Flags: `--runs`, `--conditions`, `--test-file`, `--out-csv`, `--no-grounding` (skip SerpAPI place-verification at scoring time).
-- **`scripts/analyze_benchmark.py`** — reads a benchmark CSV → markdown summary (mean ± std per condition), Wilcoxon signed-rank paired tests (Proposed vs each baseline — incl. the **Proposed vs Baseline B (LLM-ordering)** optimizer ablation), grouped-bar PNG charts under `exports/benchmark/figs/` (incl. an `optimizer` family: total_utility, constraint_satisfaction, pref_adherence). Needs dev deps: `scipy`, `matplotlib`, `pandas`, `tabulate`.
+- **`scripts/analyze_benchmark.py`** — reads a benchmark CSV → markdown summary (mean ± std per condition), Wilcoxon signed-rank paired tests (Proposed vs each baseline — incl. the **Proposed vs Baseline B (LLM-ordering)** optimizer ablation), grouped-bar PNG charts under `exports/benchmark/figs/` (incl. an `optimizer` family: constraint_satisfaction, travel_efficiency, pref_adherence). Needs dev deps: `scipy`, `matplotlib`, `pandas`, `tabulate`.
 - **`scripts/seed_kb.py`** — offline seeder for the `attractions`/`cuisines` tables: combines SerpAPI Maps POI data with Wikipedia context, synthesized via LLM into tagged entries. Usage: `python scripts/seed_kb.py [--destinations "Hanoi,Hue"] [--tables attractions] [--force]`.
 - **`scripts/optw_sensitivity.py`** — sweeps the OP-TW per-day time budget through the solver and records collected utility → `exports/benchmark/optw_sensitivity.csv` + PNG (utility-vs-budget curve).
 - **`api/eval_metrics.py`** — `compute_structural_metrics()`: deterministic itinerary metrics (coverage, activity density, info completeness, avg travel time/distance parsed from `transit_note`).
 - **`api/eval_optimization.py`** — deterministic optimizer metrics (no LLM, no network), computed for both pipeline conditions:
   - `compute_optimization_metrics()` — total utility collected (from `optw_diagnostics`), meal time-window violation rate, meal count.
   - `constraint_satisfaction(backbone, trip_type)` — **headline feasibility metric**: fraction of days that are fully valid = meals in-window ∧ schedule temporally consistent (`schedule_consistency_violations`: arrival ≥ prev arrival + dwell + haversine travel) ∧ no day-budget overflow (`budget_overflow`: last stop ≤ cutoff, full_days 21:00 / days_nights final-day noon).
+  - `travel_efficiency(backbone)` — **transit share** = total travel / (travel + dwell) over the itinerary (haversine legs); lower = tighter routing. Fair OP-TW-vs-LLM signal (scale-free, no tunable weights).
   - `preference_adherence()` — fraction of HITL must_have present + rejected absent.
+  - Note: `total_utility` (the solver's own objective) was **removed** as a reported metric — it is not a fair cross-condition comparison (the LLM is never shown the utility function it would be graded on).
 - **`api/eval_grounding.py`** — `compute_grounding_metrics()`: factuality metrics — place verification rate (SerpAPI Maps lookup + diacritic-insensitive fuzzy name match, in-process cache), median coord error km (claimed vs verified coords, haversine), travel-time realism (claimed minutes vs haversine-at-25km/h estimate, within 2× + 10 min slack).
 - **`api/eval_runner.py`** — `run_automated_eval()` / `run_automated_discovery_eval()`: combines structural metrics with a **Claude judge** (`claude-sonnet-4-6` via `langchain-anthropic`, `with_structured_output(JudgeScores)`; different model family from the GPT generators to avoid self-preference bias; override via `JUDGE_MODEL` env). Axes: authenticity, diversity, interest_fit, overall + rationale.
 
